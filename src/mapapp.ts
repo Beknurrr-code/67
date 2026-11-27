@@ -24,7 +24,11 @@ import type { AsstCtx } from './assistant/tools';
 import { gasPrice } from './config';
 import { ic, hydrateIcons, esc, fmt, toast } from './ui';
 import { windState, loadWind, windCalc, windView, wakeGeo, windParticles, turbineEl, toM, type WindCalc } from './wind/ui';
+import { turbineMeshLayer } from './wind/turbinemesh';
 import type { Obst } from './wind/model';
+import { batteryCalc, lifetime25y, ecoEquivalents, akimatPilotSim } from './estimates';
+import { loadWeatherNow, loadClimatePoint, instantSolarKw, type LiveWeatherNow, type ClimatePoint } from './weather';
+import { readCart, cartSummary } from './shop/catalog';
 
 // ---------- состояние карты ----------
 const S = {
@@ -41,6 +45,9 @@ const S = {
   // v4: слои и инструменты карты
   pickId: '' as string, levels: 1, edit: null as null | { key: string; panels: EdPanel[]; rings: LngLat[][]; meanK: number; loss: number; kind: 'flat' | 'gable' | 'hip'; angle: number }, details: localStorage.getItem('ks-details') === '1', day: 21,
   district: '' as string, terrain: false, choro: false, osm: true, measuring: false, measPts: [] as LngLat[], layersOpen: false, fresh: false,
+  // v5.3: масштаб акимата (district | city | view), симулятор пилота, АКБ и живая погода точки
+  akScope: 'district' as 'district' | 'city' | 'view', pilotN: 100, pilotSub: 30, batKwh: 5,
+  wxNow: null as LiveWeatherNow | null, clim: null as ClimatePoint | null,
 };
 const TERRAIN_DEFAULT: Record<string, boolean> = { almaty: true, 'ust-kamenogorsk': true }; // горные города — рельеф по умолчанию
 S.terrain = !!TERRAIN_DEFAULT[app.city];
@@ -76,9 +83,17 @@ export function showMap(q: URLSearchParams) {
   const qd = q.get('district'); if (qd && DISTRICTS[app.city].some((d) => d.id === qd)) { const d = districtOf(app.city, qd); if (map) { loadFootprints(app.city, d.id); map.jumpTo({ center: d.center, zoom: 16.4, pitch: S.mode3d ? 55 : 0, bearing: -20 }); } else S.district = d.id; }
   if (hid) openSaved(hid);
   const sh = q.get('s'); if (sh) { const st = decodeShare(sh); if (st) applyShare(st); else toast('Ссылка повреждена'); }
+  const setP = Number(q.get('setPanels') || 0);
+  if (setP > 0 && S.roof) { S.panels = Math.min(S.maxPanels || setP, setP); }
   S.showLeads = q.get('leads') === '1';
   if (S.showLeads) S.tab = 'leads'; else if (S.tab === 'leads') S.tab = 'home';
   renderAll();
+  if (q.get('openLead') === '1') {
+    setTimeout(() => {
+      if (!S.roof) selectExample({ zoom: 19.6, pitch: 60, bearing: -25 });
+      setTimeout(() => { const lf = $('#leadForm'); if (lf) { lf.innerHTML = leadFormHtml(); hydrateIcons(); lf.scrollIntoView({ behavior: 'smooth', block: 'center' }); } }, 450);
+    }, 350);
+  }
   if (S.showLeads) loadLeads().then((ls) => {
     if (!ls.length) toast('Заявок пока нет или нужно войти как монтажник');
     else if (map) { const lo = ls.map((l) => l.lon), la = ls.map((l) => l.lat); map.fitBounds([[Math.min(...lo) - 0.002, Math.min(...la) - 0.002], [Math.max(...lo) + 0.002, Math.max(...la) + 0.002]], { padding: 80, pitch: 45, duration: 0 } as any); }
@@ -103,6 +118,7 @@ function mount() {
   <div class="m-top">
     <div class="glass searchbox">${ic('search')}
       <input id="q" autocomplete="off" aria-label="Поиск адреса">
+      <button class="btn ghost icon" id="gpsBtn" title="Где я (геолокация)" aria-label="Моё местоположение">${ic('locate')}</button>
       <select id="city" aria-label="Город">${CITY_IDS.map((c) => `<option value="${c}">${CITIES[c].name}</option>`).join('')}</select>
       <div class="glass sugg" id="sugg"></div>
     </div>
@@ -154,8 +170,8 @@ function mount() {
   map.on('mouseout', () => clearHover());
   map.on('moveend', () => { autoDistrict(); renderCrumbs(); });
   map.on('dblclick', (e) => { if (S.drawing) { e.preventDefault(); finishDraw(); } });
-  map.on('idle', dedupe);
-  map.on('moveend', () => { if (S.tab === 'akimat') { buildHeat(); refreshAkimatPanel(); } if (S.sunOn) scheduleShadows(); });
+  map.on('idle', () => { dedupe(); if (S.choro) refreshOsmChoro(); });
+  map.on('moveend', () => { if (S.tab === 'akimat') { buildHeat(); refreshAkimatPanel(); } if (S.choro) refreshOsmChoro(); if (S.sunOn) scheduleShadows(); });
   root.addEventListener('click', onUiClick);
   root.addEventListener('input', onUiInput);
   root.addEventListener('change', onUiChange);
@@ -169,27 +185,64 @@ export function applyTheme() {
   map.setStyle(STYLE[app.theme]);
 }
 
-/** Ленивая загрузка вырезки Microsoft по районам (v4): грузим только район, на который смотрим. */
+const distCache = new Map<string, any>();
+let cityFootprints: any = empty;
+let cityFpLoaded = '';
+
+function enrichFc(fc: any, city: CityId, distId: string) {
+  const y1 = cachedYield(city, 30, 0).E_y; const a = A();
+  (fc.features || []).forEach((f: any, idx: number) => {
+    f.properties = f.properties || {};
+    f.properties.h = f.properties.h ?? 4;
+    f.properties.dist = distId;
+    f.properties.gid = `${distId}:${f.properties.id ?? idx}`;
+    const m2 = polygonAreaM2(f.geometry.coordinates[0].slice(0, -1));
+    f.properties.m2 = Math.round(m2);
+    f.properties.pot = Math.round(buildingPotential(m2, y1, a).kwh);
+  });
+  return fc;
+}
+
+async function fetchDistrictFc(city: CityId, d: typeof DISTRICTS[CityId][number]): Promise<any> {
+  const ck = `${city}/${d.id}`;
+  if (distCache.has(ck)) return distCache.get(ck);
+  try {
+    const fc = enrichFc(await (await fetch(d.file)).json(), city, d.id);
+    distCache.set(ck, fc);
+    return fc;
+  } catch {
+    return empty;
+  }
+}
+
+/** Фоновая подгрузка всех спутниковых районов текущего города, чтобы потенциал крыш работал сразу во всех районах города. */
+async function ensureCityFootprints(city: CityId) {
+  if (cityFpLoaded === city && cityFootprints.features?.length) return;
+  const all = await Promise.all(DISTRICTS[city].map((d) => fetchDistrictFc(city, d)));
+  if (app.city !== city) return;
+  const feats: any[] = [];
+  for (const fc of all) if (fc?.features) feats.push(...fc.features);
+  cityFootprints = { type: 'FeatureCollection', features: feats };
+  cityFpLoaded = city;
+  (map?.getSource('ms') as GeoJSONSource | undefined)?.setData(cityFootprints);
+  if (S.tab === 'akimat' && S.akScope !== 'district') { buildHeat(); refreshAkimatPanel(); }
+}
+
+/** Ленивая загрузка вырезки Microsoft по районам (v4) + фоновое объединение всех районов города (v5.3). */
 async function loadFootprints(city: CityId, districtId = S.district) {
   const d = districtOf(city, districtId); const key = `${city}/${d.id}`;
   if (fpKey === key) return;
   fpKey = key; S.district = d.id;
-  let fc: any = empty;
-  try { fc = await (await fetch(d.file)).json(); } catch { fc = empty; }
+  const fc = await fetchDistrictFc(city, d);
   if (fpKey !== key) return; // пока грузили, пользователь ушёл в другой район
   footprints = fc;
-  const y1 = cachedYield(city, 30, 0).E_y; const a = A();
-  footprints.features.forEach((f: any) => {
-    f.properties.h = f.properties.h ?? 4;
-    // v4: потенциал крыши для хороплета и подсказки (та же формула, что у экрана акимата)
-    const m2 = polygonAreaM2(f.geometry.coordinates[0].slice(0, -1)); f.properties.m2 = Math.round(m2); f.properties.pot = Math.round(buildingPotential(m2, y1, a).kwh);
-  });
   precomputed = !!footprints.kun_shatyr_dedup; // дубли OSM и улицы посчитаны заранее (scripts/precompute-dedup.mjs) — цифры не зависят от тайлов
-  (map?.getSource('ms') as GeoJSONSource | undefined)?.setData(footprints);
+  (map?.getSource('ms') as GeoJSONSource | undefined)?.setData(cityFpLoaded === city && cityFootprints.features?.length ? cityFootprints : footprints);
   setOsmFilter();
   dedupDone = false; clearHover();
   if (S.tab === 'akimat') { buildHeat(); refreshAkimatPanel(); }
   renderCrumbs();
+  void ensureCityFootprints(city);
 }
 /** Район под центром карты (bbox с запасом ≈300 м) — для ленивой подгрузки и хлебных крошек. */
 function districtAtCenter(): typeof DISTRICTS[CityId][number] | null {
@@ -226,14 +279,25 @@ async function addLayers() {
     paint: { 'fill-extrusion-color': ['interpolate', ['linear'], ['coalesce', ['get', 'render_height'], 5], 6, c.osm, 20, app.theme === 'dark' ? '#3b4a61' : '#cfd6e0', 60, app.theme === 'dark' ? '#475a78' : '#b8c3d3'], 'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 5], 'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0], 'fill-extrusion-opacity': 0.9 } } as any);
   m.addSource('shadows', { type: 'geojson', data: empty });
   m.addLayer({ id: 'shadows', type: 'fill', source: 'shadows', paint: { 'fill-color': app.theme === 'dark' ? '#000' : '#1e293b', 'fill-opacity': app.theme === 'dark' ? 0.45 : 0.38 } }, 'osm-3d');
-  m.addSource('ms', { type: 'geojson', data: footprints, promoteId: 'id', attribution: 'Контуры: Microsoft Global ML Building Footprints (ODbL)' } as any);
+  // v5.3: хороплет солнечного потенциала для ВСЕХ зданий города (OpenStreetMap вне/рядом с районами Microsoft)
+  m.addSource('osm-choro', { type: 'geojson', data: empty });
+  m.addLayer({
+    id: 'osm-choro', type: 'fill-extrusion', source: 'osm-choro', layout: { visibility: S.choro ? 'visible' : 'none' },
+    paint: {
+      'fill-extrusion-color': ['interpolate', ['linear'], ['coalesce', ['get', 'pot'], 0], 6000, '#fef9c3', 14000, '#fde047', 22000, '#EE9B0F', 32000, '#ea580c'] as any,
+      'fill-extrusion-height': ['coalesce', ['get', 'h'], 5],
+      'fill-extrusion-base': ['coalesce', ['get', 'b'], 0],
+      'fill-extrusion-opacity': 0.94,
+    } as any,
+  });
+  m.addSource('ms', { type: 'geojson', data: cityFpLoaded === app.city && cityFootprints.features?.length ? cityFootprints : footprints, promoteId: 'gid', attribution: 'Контуры: Microsoft Global ML Building Footprints (ODbL)' } as any);
   m.addLayer({ id: 'ms-3d', type: 'fill-extrusion', source: 'ms', filter: ['!=', ['get', 'dup'], 1], paint: { 'fill-extrusion-color': msColor() as any, 'fill-extrusion-height': ['coalesce', ['get', 'h'], 4], 'fill-extrusion-opacity': 0.95, 'fill-extrusion-color-transition': { duration: 300 } } as any });
   m.setLayoutProperty('osm-3d', 'visibility', S.osm ? 'visible' : 'none');
   m.addSource('hov', { type: 'geojson', data: empty });
   m.addLayer({ id: 'hov-3d', type: 'fill-extrusion', source: 'hov', paint: { 'fill-extrusion-color': app.theme === 'dark' ? '#fcd34d' : '#fbbf24', 'fill-extrusion-height': ['coalesce', ['get', 'h'], 4], 'fill-extrusion-base': ['coalesce', ['get', 'b'], 0], 'fill-extrusion-opacity': 0.85 } } as any);
   m.addSource('sel', { type: 'geojson', data: empty });
   m.addLayer({ id: 'sel-halo', type: 'line', source: 'sel', paint: { 'line-color': '#EE9B0F', 'line-width': 10, 'line-blur': 8, 'line-opacity': 0.75 } });
-  m.addLayer({ id: 'sel-3d', type: 'fill-extrusion', source: 'sel', paint: { 'fill-extrusion-color': c.sel, 'fill-extrusion-height': ['coalesce', ['get', 'h'], 4], 'fill-extrusion-opacity': 0.95 } });
+  m.addLayer({ id: 'sel-3d', type: 'fill-extrusion', source: 'sel', paint: { 'fill-extrusion-color': ['case', ['==', ['get', 'pitched'], 1], app.theme === 'dark' ? '#9c7e5e' : '#e8d9bd', c.sel] as any, 'fill-extrusion-height': ['coalesce', ['get', 'h'], 4], 'fill-extrusion-opacity': 0.96 } });
   m.addSource('roof3d', { type: 'geojson', data: empty });
   m.addLayer({ id: 'roof3d', type: 'fill-extrusion', source: 'roof3d', paint: { 'fill-extrusion-color': ['case', ['==', ['get', 'sh'], 1], app.theme === 'dark' ? '#5b2a12' : '#8a3d14', app.theme === 'dark' ? '#9a4a1c' : '#c2602a'], 'fill-extrusion-base': ['coalesce', ['get', 'b'], 0], 'fill-extrusion-height': ['coalesce', ['get', 'h'], 4], 'fill-extrusion-opacity': 1 } } as any);
   m.addSource('roofshade', { type: 'geojson', data: empty });
@@ -241,6 +305,7 @@ async function addLayers() {
   m.addSource('panels', { type: 'geojson', data: empty });
   m.addLayer({ id: 'panels-3d', type: 'fill-extrusion', source: 'panels', paint: { 'fill-extrusion-color': ['case', ['==', ['get', 'sh'], 1], app.theme === 'dark' ? '#1e3a8a' : '#0b1a42', c.panel], 'fill-extrusion-base': ['coalesce', ['get', 'b'], 0], 'fill-extrusion-height': ['coalesce', ['get', 'h'], 4], 'fill-extrusion-opacity': 1 } });
   mesh = roofMeshLayer(m); m.addLayer(mesh); (window as any).__mesh = mesh;
+  turbMesh = turbineMeshLayer(m); m.addLayer(turbMesh); (window as any).__turbMesh = turbMesh;
   m.addSource('draw', { type: 'geojson', data: empty });
   m.addLayer({ id: 'draw-line', type: 'line', source: 'draw', paint: { 'line-color': '#EE9B0F', 'line-width': 3, 'line-dasharray': [2, 1] } });
   m.addLayer({ id: 'draw-pt', type: 'circle', source: 'draw', filter: ['==', '$type', 'Point'], paint: { 'circle-radius': 6, 'circle-color': '#fff', 'circle-stroke-color': '#EE9B0F', 'circle-stroke-width': 3 } });
@@ -471,7 +536,24 @@ async function selectRoof(ring: LngLat[], h: number, src: string, keepPanels = f
   layoutCache = null;
   const lay = getLayout();
   S.yield = cachedYield(app.city, 30, lay.aspectDeg); S.tab = 'home';
+  const cHouse = centroid(ring);
+  S.wxNow = null; S.clim = null;
   renderAll();
+  // Сохраняем контекст дома для встроенного магазина (#/shop)
+  try {
+    const comp = compute();
+    sessionStorage.setItem('ks-house-ctx', JSON.stringify({
+      city: app.city, title: `${nearestStreet(cHouse) || 'Выбранный дом'}, ${CITIES[app.city].name}`,
+      roofM2: Math.round(comp.area), maxPanels: S.maxPanels, panels: S.panels, hasCoal: S.hasCoal,
+    }));
+  } catch { /* */ }
+  // Живая метеосводка и климат Open-Meteo для точных координат дома (фоново)
+  void Promise.all([loadWeatherNow(cHouse[1], cHouse[0]), loadClimatePoint(cHouse[1], cHouse[0], app.city)]).then(([wx, cl]) => {
+    if (S.roof && Math.abs(centroid(S.roof)[0] - cHouse[0]) < 1e-6) {
+      S.wxNow = wx; S.clim = cl;
+      if (S.tab === 'home' || S.tab === 'measures') renderAll();
+    }
+  });
   if (grow) growPanels();
   scheduleShadows();
   await refetchYield();
@@ -528,7 +610,8 @@ function compute(): { area: number; rings: LngLat[][]; s: SolarResult | null } {
 }
 let lastModel: RoofModel | null = null;
 let mesh: ReturnType<typeof roofMeshLayer> | null = null;
-/** 3D-модель выбранного дома: стены до карниза, скатная крыша ступеньками, панели на скате (или на стойках на плоской крыше). */
+let turbMesh: ReturnType<typeof turbineMeshLayer> | null = null;
+/** 3D-модель выбранного дома: стены до карниза, гладкая скатная крыша с 6×12 ячейками панелей (или стойки на плоской крыше). */
 function updateRoofLayers(rings: LngLat[][]) {
   if (!S.roof) { lastModel = null; setData('sel', empty); setData('panels', empty); setData('roof3d', empty); mesh?.set(null); return; }
   const lay = getLayout(); const a = A();
@@ -538,11 +621,20 @@ function updateRoofLayers(rings: LngLat[][]) {
   const ang = editActive() ? (S.edit!.kind === 'flat' ? 0 : S.edit!.angle) : lay.angleDeg;
   const mdl = roofModel(S.roof, S.roofH, S.flat, ang, editActive() ? 0 : lay.aspectDeg, rings.slice(0, n), PITCH_DEG, a.panelLen, shaded);
   lastModel = mdl;
-  setData('sel', { type: 'FeatureCollection', features: [{ type: 'Feature', properties: { h: S.roofH }, geometry: { type: 'Polygon', coordinates: [[...S.roof, S.roof[0]]] } }] });
-  // v5 D: скатная крыша — гладкие скаты и панели своим WebGL-слоем (без «ступенек»); плоская — как раньше
-  if (mdl.kind !== 'flat' && mesh) {
+  const isPitchedMesh = mdl.kind !== 'flat' && !!mesh;
+  setData('sel', { type: 'FeatureCollection', features: [{ type: 'Feature', properties: { h: S.roofH, pitched: isPitchedMesh ? 1 : 0 }, geometry: { type: 'Polygon', coordinates: [[...S.roof, S.roof[0]]] } }] });
+  // v5.3: скатная крыша — гладкие скаты, 6×12 ячеек в шейдере, живой вектор солнца и адаптированный контраст тёмной темы
+  if (isPitchedMesh && mesh) {
     const pr = rings.slice(0, n).map((r, i) => ({ ring: r.slice(0, 4) as LngLat[], drop: S.anim < 0 ? 0 : (1 - Math.max(0.05, Math.min(1, k * 1.25 * rings.length - i))) * 2.5, sh: shaded.has(i) }));
-    try { mesh.set({ ring: S.roof, eave: S.roofH, kind: mdl.kind, angleDeg: ang, pitch: PITCH_DEG, panels: pr, dark: app.theme === 'dark' }); setData('roof3d', empty); setData('panels', empty); return; } catch (e) { console.warn('roof mesh', e); mesh.set(null); }
+    let sunVec: [number, number, number] | undefined;
+    if (S.sunOn) {
+      const sp = (window as any).__sun ?? sunAt(sunDate(), centroid(S.roof)[1], centroid(S.roof)[0]);
+      if (sp) {
+        const alt = (Math.max(8, sp.altitude) * Math.PI) / 180, az = (sp.azimuth * Math.PI) / 180;
+        sunVec = [Math.sin(az) * Math.cos(alt), Math.cos(az) * Math.cos(alt), Math.sin(alt)];
+      }
+    }
+    try { mesh.set({ ring: S.roof, eave: S.roofH, kind: mdl.kind as 'gable' | 'hip', angleDeg: ang, pitch: PITCH_DEG, panels: pr, dark: app.theme === 'dark', sun: sunVec }); setData('roof3d', empty); setData('panels', empty); return; } catch (e) { console.warn('roof mesh', e); mesh.set(null); }
   } else mesh?.set(null);
   setData('roof3d', { type: 'FeatureCollection', features: mdl.roof.map((p) => {
     const c = centroid(p.ring); const sh = roofShade.length && roofShade.some((r) => pip(c, r)) ? 1 : 0;
@@ -593,10 +685,20 @@ function syncWind() {
   if (on) setData('wake', wakeGeo(W.mast!, windObs, lastWind!.prev, W.hub));
   if (on && !stopParticles) stopParticles = windParticles(map.getContainer(), () => lastWind && S.tab === 'wind' ? { from: lastWind.prev, bearing: map!.getBearing(), speed: lastWind.vHub } : null);
   if (!on && stopParticles) { stopParticles(); stopParticles = null; }
-  if (on) { if (!turbMarker) turbMarker = new maplibregl.Marker({ element: turbineEl(), anchor: 'bottom' }); turbMarker.setLngLat(W.mast as any).addTo(map);
-    const el = turbMarker.getElement(); const sp = Math.max(0.4, 6 / Math.max(0.5, lastWind!.vHub)); el.style.setProperty('--spin', `${sp.toFixed(2)}s`); el.classList.toggle('bad', !lastWind!.site.ok);
-    (el.querySelector('.w-tag') as HTMLElement).textContent = `${W.hub} м · ${fmt(lastWind!.vHub, 1)} м/с`; }
-  else turbMarker?.remove();
+  if (on && turbMesh) {
+    turbMesh.set({ mast: W.mast!, hubM: W.hub, rotorM: lastWind!.t.rotor, windFromDeg: lastWind!.prev, windSpeedMs: lastWind!.vHub, siteOk: lastWind!.site.ok, dark: app.theme === 'dark' });
+  } else turbMesh?.set(null);
+  if (on) {
+    if (!turbMarker) turbMarker = new maplibregl.Marker({ element: turbineEl(), anchor: 'bottom' });
+    turbMarker.setLngLat(W.mast as any).addTo(map);
+    const el = turbMarker.getElement();
+    const sp = Math.max(0.4, 6 / Math.max(0.5, lastWind!.vHub));
+    el.style.setProperty('--spin', `${sp.toFixed(2)}s`);
+    el.classList.toggle('bad', !lastWind!.site.ok);
+    const svg = el.querySelector('svg') as SVGElement | null;
+    if (svg) svg.style.display = S.mode3d && turbMesh ? 'none' : '';
+    (el.querySelector('.w-tag') as HTMLElement).textContent = `${W.hub} м · ${fmt(lastWind!.vHub, 1)} м/с`;
+  } else turbMarker?.remove();
 }
 
 // ---------- рендер ----------
@@ -663,6 +765,11 @@ function homeView(area: number, s: SolarResult | null): string {
   const a = A(); const c = centroid(S.roof);
   const street = nearestStreet(c);
   const multi = S.roofH >= 10 || S.levels >= 4;
+  const eq = ecoEquivalents(s.co2Tons, S.hasCoal ? insulation(a).coalTonsAvoided : 0);
+  const l25 = lifetime25y(s, a);
+  const bat = batteryCalc(s, a, S.batKwh);
+  const cartSum = cartSummary(readCart());
+  const kwNow = S.wxNow ? instantSolarKw(s.kwp, S.wxNow.radiationWm2, S.wxNow.tempC, a.pvLoss) : 0;
   return `
   <div class="house-h"><div><b>${street ? esc(street) : 'Выбранный дом'}</b><small>${fmt(area)} м² в плане · ${S.flat ? 'плоская крыша' : 'скатная крыша'}${S.levels > 1 ? ` · ${S.levels} эт.` : ''}</small></div>${srcTag(S.yield)}</div>
   ${multi ? `<div class="note warn">${ic('building')} <span><b>Многоквартирный дом</b> — расчёт для ОСИ (общая крыша), решение принимает собрание собственников.</span></div>` : ''}
@@ -673,17 +780,45 @@ function homeView(area: number, s: SolarResult | null): string {
     <div class="kpi"><small>${ic('leaf')} ${t('co2')}</small><b>${fmt(s.co2Tons, 1)} <i>т</i></b></div>
   </div>
   <p class="kwh-line">${ic('zap')}<span><b>${fmt(s.kwhYear)} кВт·ч в год</b> — выработка по PVGIS для этой точки</span></p>
+  ${
+    S.wxNow
+      ? `<div class="wx-live" title="Живые метеоданные Open-Meteo для координат вашего дома">
+      <span>${ic('cloud-sun')} Сейчас: <b>${S.wxNow.tempC > 0 ? '+' : ''}${fmt(S.wxNow.tempC, 1)} °C</b> · ветер ${fmt(S.wxNow.windMs, 1)} м/с · солнце ${S.wxNow.radiationWm2} Вт/м²</span>
+      <b>${kwNow > 0 ? `≈${fmt(kwNow, 2)} кВт сейчас` : 'ночь / 0 кВт'}</b>
+    </div>`
+      : ''
+  }
+  <div class="eco-chips" aria-label="Экологические эквиваленты (оценка)">
+    <div class="eco-chip"><b>≈${eq.coalBags50kg}</b><small>мешков угля 50 кг меньше <span class="badge warn">оц.</span></small></div>
+    <div class="eco-chip"><b>≈${fmt(eq.treesYear)}</b><small>взрослых деревьев в год</small></div>
+    <div class="eco-chip"><b>${fmt(l25.lcoeTg, 1)} ₸</b><small>свой кВт·ч за 25 лет (сеть ${a.tariff} ₸)</small></div>
+  </div>
   ${editActive() ? `<p class="note ok small">${ic('layout-grid')} <span>Раскладка из редактора «Моя крыша»: ${S.edit!.panels.length} панелей, множитель места ${fmt(S.edit!.meanK * 100)}%${S.edit!.loss > 0.005 ? `, тень −${fmt(S.edit!.loss * 100)}%` : ''} (приближённо). <button class="linkbtn" id="editReset">Сбросить</button></span></p>` : ''}
   <button class="btn roofed-btn" id="roofEdBtn">${ic('box')} <span><b>Моя крыша в 3D</b><small>поставить панели самому или через ИИ · вид с крыши</small></span></button>
-  <button class="btn roofed-btn alt" id="windBtn">${ic('wind')} <span><b>А ветряк?</b><small>ветер за 2025 год в этой точке, мачта, тень соседей, честный вердикт</small></span></button>
+  <button class="btn roofed-btn alt" id="windBtn">${ic('wind')} <span><b>А ветряк?</b><small>ветер за 2025 год в этой точке, 3D-мачта, тень соседей, честный вердикт</small></span></button>
+  <a class="btn roofed-btn" href="#/shop" style="text-decoration:none">${ic('shopping-bag')} <span><b>Встроенный каталог СЭС и АКБ</b><small>${cartSum.items.length ? `в смете ${cartSum.items.length} поз. на ${fmt(cartSum.totalTg)} ₸` : 'Longi, Jinko, Huawei, Deye LiFePO₄, тепловые насосы'}</small></span></a>
   <div class="main-actions">
     <button class="btn pri" id="leadBtn">${ic('send')} Оставить заявку</button>
     <button class="btn" id="asstBtn2">${ic('message-circle')} ${app.lang === 'kk' ? 'Көмекшіден сұрау' : 'Спросить помощника'}</button>
   </div>
   <div id="leadForm"></div>
-  <details class="card fold" id="moreFold" ${S.details ? 'open' : ''}><summary>${ic('list-checks')} Подробнее: варианты, график, меры</summary>
+  <details class="card fold" id="moreFold" ${S.details ? 'open' : ''}><summary>${ic('list-checks')} Подробнее: варианты, 25 лет, АКБ, меры</summary>
   <div class="fold-body">
   ${variantsCard(s)}
+  <div class="card">
+    <h3 style="margin-bottom:6px">${ic('battery-charging')} Экономика 25 лет и резерв АКБ <span class="badge warn">оценка</span></h3>
+    <div class="row"><span>Себестоимость своего кВт·ч (LCOE, 25 лет)</span><b>${fmt(l25.lcoeTg, 1)} ₸ vs ${a.tariff} ₸</b></div>
+    <div class="row"><span>Выработка за 25 лет (деградация 0,5%/год)</span><b>${fmt(l25.totalKwh25)} кВт·ч</b></div>
+    <div class="row"><span>Чистая выгода (без роста тарифа)</span><b class="good">+${fmt(l25.netProfitFlatTg)} ₸</b></div>
+    <div class="row"><span>С ростом тарифа 6%/год</span><b class="good">+${fmt(l25.netProfitIndexedTg)} ₸</b></div>
+    <div class="row"><span>Аккумулятор LiFePO₄</span>
+      <select id="batCap">${[5, 10, 15, 20].map((v) => `<option value="${v}" ${S.batKwh === v ? 'selected' : ''}>${v} кВт·ч</option>`).join('')}</select>
+    </div>
+    <div class="row"><span>Автономность котла и света (0,6 кВт)</span><b>≈${fmt(bat.backupHours, 1)} ч</b></div>
+    <div class="row"><span>Доплата за АКБ + гибридный инвертор</span><b>≈${fmt(bat.costTg)} ₸</b></div>
+    <div class="row"><span>Окупаемость «СЭС + АКБ»</span><b>${fmtYears(bat.combinedPaybackYears)}</b></div>
+    ${S.clim ? `<p class="xs muted" style="margin-top:6px">Климат точки (ERA5): ГСОП (+18 °C) ≈ <b>${fmt(S.clim.hdd18)} °C·сут</b>, морозных суток ${S.clim.frostDays}/год, осадки ${S.clim.precipMm} мм/год.</p>` : ''}
+  </div>
   <div class="card">
     <div class="row"><span>${t('roofArea')}</span><b>${fmt(area)} м²</b></div>
     ${S.flat ? `<p class="xs muted" style="margin:-2px 0 4px">Плоская крыша: панели на стойках 30°, отступ ${A().setback} м от края.</p>`
@@ -823,40 +958,145 @@ function loadStreets() {
       pts.push(l[l.length - 1]); streetLines.push([name, pts]); }
   }
 }
+/** Собирает здания OpenStreetMap в текущем окне карты без дублей с Microsoft Footprints. */
+function collectVisibleOsmBuildings(): { ring: LngLat[]; h: number; b: number; m2: number; pot: number }[] {
+  if (!map || !map.getLayer('osm-3d')) return [];
+  const y1 = cachedYield(app.city, 30, 0).E_y; const a = A();
+  const msSrc = cityFpLoaded === app.city && cityFootprints.features?.length ? cityFootprints.features : footprints.features;
+  const cell = 0.0025;
+  const msGrid = new Map<string, LngLat[][]>();
+  for (const f of msSrc) {
+    if (f.properties?.dup) continue;
+    const r = f.geometry.coordinates[0].slice(0, -1) as LngLat[];
+    const c = centroid(r); const k = `${Math.floor(c[0] / cell)},${Math.floor(c[1] / cell)}`;
+    (msGrid.get(k) || msGrid.set(k, []).get(k)!).push(r);
+  }
+  const seen = new Set<string>();
+  const out: { ring: LngLat[]; h: number; b: number; m2: number; pot: number }[] = [];
+  const rendered = map.queryRenderedFeatures({ layers: ['osm-3d'] } as any);
+  for (const f of rendered) {
+    const h = Number((f.properties as any)?.render_height ?? 5) || 5;
+    const b = Number((f.properties as any)?.render_min_height ?? 0) || 0;
+    for (const r of ringsOf(f.geometry)) {
+      if (r.length < 3) continue;
+      const c = centroid(r);
+      const ck = `${c[0].toFixed(5)},${c[1].toFixed(5)}`;
+      if (seen.has(ck)) continue;
+      seen.add(ck);
+      const kx = Math.floor(c[0] / cell), ky = Math.floor(c[1] / cell);
+      let covered = false;
+      for (let dx = -1; dx <= 1 && !covered; dx++) {
+        for (let dy = -1; dy <= 1 && !covered; dy++) {
+          for (const mr of msGrid.get(`${kx + dx},${ky + dy}`) || []) if (pip(c, mr)) { covered = true; break; }
+        }
+      }
+      if (covered) continue;
+      const m2 = polygonAreaM2(r);
+      if (m2 < 18) continue;
+      out.push({ ring: r, h: h + 0.04, b, m2: Math.round(m2), pot: Math.round(buildingPotential(m2, y1, a).kwh) });
+      if (out.length >= 3500) return out;
+    }
+  }
+  return out;
+}
+
+/** Раскраска солнечного потенциала для ВСЕХ зданий города (а не только внутри одного района Microsoft). */
+function refreshOsmChoro() {
+  if (!map?.getSource('osm-choro')) return;
+  if (!S.choro || map.getZoom() < 13.5) { setData('osm-choro', empty); return; }
+  const osmB = collectVisibleOsmBuildings();
+  setData('osm-choro', {
+    type: 'FeatureCollection',
+    features: osmB.map((x) => ({
+      type: 'Feature',
+      properties: { h: x.h, b: x.b, pot: x.pot },
+      geometry: { type: 'Polygon', coordinates: [[...x.ring, x.ring[0]]] },
+    })),
+  });
+}
+
 function buildHeat() {
   if (!map?.getSource('heat')) return;
-  // для района — всегда таблица PVGIS для центра города, юг 30° (не зависит от выбранного дома)
+  // для района и города — всегда таблица PVGIS для центра города, юг 30° (не зависит от выбранного дома)
   const a = A(); const y1 = cachedYield(app.city, 30, 0).E_y;
   const pts: any[] = [], coal: any[] = []; let n = 0, kwp = 0, kwh = 0;
-  akHouses = []; if (!precomputed) { streetLines = []; loadStreets(); }
-  const src = footprints.features.length ? footprints.features : map.queryRenderedFeatures({ layers: ['osm-3d'] } as any);
-  for (const f of src) {
-    const g = f.geometry; if (g.type !== 'Polygon') continue;
-    const ring = g.coordinates[0].slice(0, -1) as LngLat[]; const area = polygonAreaM2(ring);
-    if (area < S.akMin || area > S.akMax) continue;
-    const p = buildingPotential(area, y1, a); n++; kwp += p.kwp; kwh += p.kwh;
-    const c = centroid(ring);
-    pts.push({ type: 'Feature', properties: { w: Math.min(1, p.kwh / 20000) }, geometry: { type: 'Point', coordinates: c } });
-    const isCoal = hash(c) < 0.73; // ДЕМО-ДАННЫЕ
-    if (isCoal) coal.push({ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: c } });
-    akHouses.push({ c, area, kwp: p.kwp, kwh: p.kwh, coal: isCoal, street: f.properties?.st ?? (precomputed ? '' : nearestStreet(c)) });
+  akHouses = []; if (!precomputed || S.akScope === 'view') { streetLines = []; loadStreets(); }
+
+  if (S.akScope === 'view') {
+    // Весь видимый участок карты (Microsoft в кадре + все здания OpenStreetMap в кадре без дублей)
+    const bnd = map.getBounds();
+    const inView = (c: LngLat) => c[0] >= bnd.getWest() && c[0] <= bnd.getEast() && c[1] >= bnd.getSouth() && c[1] <= bnd.getNorth();
+    const msSrc = cityFpLoaded === app.city && cityFootprints.features?.length ? cityFootprints.features : footprints.features;
+    const seenC = new Set<string>();
+    const addPoly = (ring: LngLat[], stProp?: string) => {
+      const area = polygonAreaM2(ring);
+      if (area < S.akMin || area > S.akMax) return;
+      const c = centroid(ring); if (!inView(c)) return;
+      const ck = `${c[0].toFixed(5)},${c[1].toFixed(5)}`; if (seenC.has(ck)) return; seenC.add(ck);
+      const p = buildingPotential(area, y1, a); n++; kwp += p.kwp; kwh += p.kwh;
+      pts.push({ type: 'Feature', properties: { w: Math.min(1, p.kwh / 20000) }, geometry: { type: 'Point', coordinates: c } });
+      const isCoal = hash(c) < 0.73;
+      if (isCoal) coal.push({ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: c } });
+      akHouses.push({ c, area, kwp: p.kwp, kwh: p.kwh, coal: isCoal, street: stProp || nearestStreet(c) });
+    };
+    for (const f of msSrc) { if (f.properties?.dup) continue; addPoly(f.geometry.coordinates[0].slice(0, -1), f.properties?.st); }
+    for (const o of collectVisibleOsmBuildings()) addPoly(o.ring);
+  } else {
+    const src = S.akScope === 'city' && cityFpLoaded === app.city && cityFootprints.features?.length
+      ? cityFootprints.features
+      : (footprints.features.length ? footprints.features : map.queryRenderedFeatures({ layers: ['osm-3d'] } as any));
+    for (const f of src) {
+      const g = f.geometry; if (g.type !== 'Polygon') continue;
+      const ring = g.coordinates[0].slice(0, -1) as LngLat[]; const area = polygonAreaM2(ring);
+      if (area < S.akMin || area > S.akMax) continue;
+      const p = buildingPotential(area, y1, a); n++; kwp += p.kwp; kwh += p.kwh;
+      const c = centroid(ring);
+      pts.push({ type: 'Feature', properties: { w: Math.min(1, p.kwh / 20000) }, geometry: { type: 'Point', coordinates: c } });
+      const isCoal = hash(c) < 0.73; // ДЕМО-ДАННЫЕ
+      if (isCoal) coal.push({ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: c } });
+      akHouses.push({ c, area, kwp: p.kwp, kwh: p.kwh, coal: isCoal, street: f.properties?.st ?? (precomputed ? '' : nearestStreet(c)) });
+    }
   }
   heatStats = { n, kwp, kwh, co2: (kwh * a.gridCo2) / 1000, coal: coal.length };
   setData('heat', { type: 'FeatureCollection', features: pts }); setData('coal', { type: 'FeatureCollection', features: coal });
 }
 function akimatView(): string {
   const facts = AKIMAT_FACTS[app.city];
+  const a = A();
+  const maxSim = Math.max(10, heatStats.n || 100);
+  const simN = Math.min(maxSim, Math.max(10, S.pilotN));
+  const sim = akimatPilotSim(akHouses, simN, a, S.pilotSub);
+  const scopeDesc = S.akScope === 'district'
+    ? `Все контуры Microsoft в вырезке ${bboxLabel()} площадью ${fmt(S.akMin)}–${fmt(S.akMax)} м² (фильтр частных домов — оценка; включая дома, которые есть и в OSM) × 50% полезной площади (оценка) × PVGIS для центра города, юг 30°. Не зависит от масштаба карты.`
+    : S.akScope === 'city'
+    ? `Сводка по всем ${DISTRICTS[app.city].length} оцифрованным районам частного сектора г. ${CITIES[app.city].name} (контуры Microsoft ${fmt(S.akMin)}–${fmt(S.akMax)} м² × PVGIS центра города).`
+    : `Все здания в текущем окне карты (контуры Microsoft + OpenStreetMap без дублей) площадью ${fmt(S.akMin)}–${fmt(S.akMax)} м². Двигайте карту в любой район города — расчёт обновится автоматически.`;
   return `
-  <div class="card"><h3>${ic('landmark')} Потенциал крыш района</h3>
-    <p class="xs muted" style="margin:4px 0 10px">Все контуры Microsoft в вырезке ${bboxLabel()} площадью ${fmt(S.akMin)}–${fmt(S.akMax)} м² (фильтр частных домов — оценка; включая дома, которые есть и в OSM) × 50% полезной площади (оценка) × PVGIS для центра города, юг 30°. Не зависит от масштаба карты.</p>
+  <div class="card"><h3>${ic('landmark')} Потенциал крыш ${S.akScope === 'city' ? 'города' : S.akScope === 'view' ? 'видимого квартала' : 'района'}</h3>
+    <div class="ak-scopes" role="group" aria-label="Масштаб расчёта">
+      <button data-akscope="district" class="${S.akScope === 'district' ? 'on' : ''}">Район</button>
+      <button data-akscope="city" class="${S.akScope === 'city' ? 'on' : ''}">Все районы (${DISTRICTS[app.city].length})</button>
+      <button data-akscope="view" class="${S.akScope === 'view' ? 'on' : ''}">Весь экран (OSM+MS)</button>
+    </div>
+    ${DISTRICTS[app.city].length > 1 && S.akScope === 'district' ? `<div class="ak-dists">${DISTRICTS[app.city].map((d, i) => `<button class="btn sm ${d.id === S.district ? 'on' : ''}" data-district="${i}">${esc(d.name.split('(')[0].trim())}</button>`).join('')}</div>` : ''}
+    <p class="xs muted" style="margin:4px 0 10px">${scopeDesc}</p>
     <div class="kpis"><div class="kpi"><small>Домов</small><b>${fmt(heatStats.n)}</b></div><div class="kpi"><small>Потенциал</small><b>${fmt(heatStats.kwp / 1000, 1)} <i>МВт</i></b></div>
     <div class="kpi"><small>Выработка</small><b>${fmt(heatStats.kwh / 1e6, 1)} <i>ГВт·ч/год</i></b></div><div class="kpi"><small>Минус CO₂</small><b>${fmt(heatStats.co2)} <i>т/год</i></b></div></div>
     <div class="akf"><label>Площадь от <input id="akMin" type="number" min="0" step="10" value="${S.akMin}"></label><label>до <input id="akMax" type="number" min="0" step="10" value="${S.akMax}"> м²</label></div>
     <label class="chk" style="margin-top:10px"><input type="checkbox" id="coalToggle" ${S.showCoal ? 'checked' : ''}> Дома на угле <span class="badge bad">ДЕМО-ДАННЫЕ</span></label>
     <p class="xs muted">Слой «уголь» смоделирован (доля 73% — по ДЧС для Астаны${app.city === 'astana' ? '' : ', для этого города данных нет'}; адреса случайные: ${fmt(heatStats.coal)} точек). Реальный слой — только из данных акимата/газовиков.</p></div>
+  <div class="card"><h3>${ic('sparkles')} Симулятор пилота («Чистая улица») <span class="badge warn">оценка</span></h3>
+    <p class="xs muted" style="margin:4px 0 8px">Если акимат поддержит переход первых <b>${fmt(sim.n)}</b> самых эффективных крыш при софинансировании <b>${sim.subsidyPct}%</b>:</p>
+    <label class="row" style="border:0;padding:2px 0"><span>Домов в пилоте: <b id="pilotNV">${fmt(sim.n)}</b></span></label>
+    <input type="range" id="pilotN" min="10" max="${maxSim}" step="10" value="${simN}">
+    <div class="row"><span>Доля субсидии акимата</span><select id="pilotSub">${[0, 20, 30, 50, 70].map((p) => `<option value="${p}" ${S.pilotSub === p ? 'selected' : ''}>${p}%</option>`).join('')}</select></div>
+    <div class="row"><span>Бюджет акимата / жителей</span><b>${fmt(sim.akimatSubsidyMlnTg, 1)} / ${fmt(sim.residentShareMlnTg, 1)} млн ₸</b></div>
+    <div class="row"><span>Мощность и выработка пилота</span><b>${fmt(sim.kwp / 1000, 2)} МВт · ${fmt(sim.mwhYear)} МВт·ч/год</b></div>
+    <div class="row"><span>Экологический эффект за год</span><b>−${fmt(sim.co2TonsYear)} т CO₂ · −${fmt(sim.coalAvoidedTonsYear)} т угля</b></div>
+  </div>
   <div class="card"><h3 style="margin-bottom:6px">${ic('list-ordered')} Топ улиц по потенциалу</h3>${topStreetsHtml()}
     <button class="btn sm" id="csvBtn" style="margin-top:8px">${ic('download')} Скачать CSV (${fmt(akHouses.length)} домов)</button>
-    <p class="xs muted" style="margin-top:6px">Улица — ближайшая подписанная улица OSM в радиусе ≈100 м (посчитано заранее по тайлам OpenFreeMap z14, 27.11.2026; оценка). Колонка «уголь» — ДЕМО-ДАННЫЕ.</p></div>
+    <p class="xs muted" style="margin-top:6px">Улица — ближайшая подписанная улица OSM в радиусе ≈100 м (оценка). Колонка «уголь» — ДЕМО-ДАННЫЕ.</p></div>
   <div class="card"><h3>Реальные цифры</h3><ul class="facts">${facts.length ? '' : '<li>Сверенных цифр акимата по этому городу у нас пока нет — показываем только расчёт по контурам крыш.</li>'}${facts.map((f) => `<li>${f.text}${f.url ? ` — <a href="${f.url}" target="_blank" rel="noopener">источник</a>` : ''}</li>`).join('')}<li>${NET_METERING_FACT.text} — <a href="${NET_METERING_FACT.url}" target="_blank" rel="noopener">источник</a></li></ul></div>`;
 }
 let leadsCache: Lead[] = []; let leadsNeedLogin = false;
@@ -917,15 +1157,21 @@ function showDistricts(extra = '') {
 async function geocode(q: string) {
   const wait = Math.max(0, 1100 - (Date.now() - lastQ)); // политика Nominatim: не чаще 1 запроса в секунду
   await new Promise((r) => setTimeout(r, wait)); lastQ = Date.now();
-  const [lon, lat] = CITIES[app.city].center; const d = 0.35;
-  const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&countrycodes=kz&accept-language=ru&bounded=1&viewbox=${lon - d},${lat + d},${lon + d},${lat - d}&q=${encodeURIComponent(q)}`;
+  const [lon, lat] = CITIES[app.city].center; const d = 0.45;
+  const localUrl = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&countrycodes=kz&accept-language=ru&bounded=1&viewbox=${lon - d},${lat + d},${lon + d},${lat - d}&q=${encodeURIComponent(q)}`;
   try {
-    const r = await fetch(url, { headers: { Accept: 'application/json' } });
+    let r = await fetch(localUrl, { headers: { Accept: 'application/json' } });
     if (!r.ok) throw new Error(String(r.status));
-    const j: any[] = await r.json();
+    let j: any[] = await r.json();
+    // если в пределах текущего города не нашлось — ищем по всему Казахстану (любой город или посёлок РК)
+    if (!j.length) {
+      const kzUrl = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&countrycodes=kz&accept-language=ru&q=${encodeURIComponent(q)}`;
+      const r2 = await fetch(kzUrl, { headers: { Accept: 'application/json' } });
+      if (r2.ok) j = await r2.json();
+    }
     const s = $('#sugg');
-    s.innerHTML = (j.length ? `<div class="hd">Адреса (Nominatim / OSM)</div>${j.map((x) => `<button data-geo="${x.lon},${x.lat}">${ic('map-pin')}<span>${esc(x.display_name)}</span></button>`).join('')}` : `<div class="hd">Ничего не найдено</div>`)
-      + `<div class="hd">Районы</div>${DISTRICTS[app.city].map((dd, i) => `<button data-district="${i}">${ic('map-pin')}<span>${dd.name}</span></button>`).join('')}`;
+    s.innerHTML = (j.length ? `<div class="hd">Адреса (Nominatim / OSM · весь Казахстан)</div>${j.map((x) => `<button data-geo="${x.lon},${x.lat}">${ic('map-pin')}<span>${esc(x.display_name)}</span></button>`).join('')}` : `<div class="hd">Ничего не найдено</div>`)
+      + `<div class="hd">Районы · ${CITIES[app.city].name}</div>${DISTRICTS[app.city].map((dd, i) => `<button data-district="${i}">${ic('map-pin')}<span>${dd.name}</span></button>`).join('')}`;
     s.classList.add('show'); hydrateIcons();
   } catch { showDistricts(`<div class="hd" style="color:var(--bad)">Поиск недоступен — выберите район</div>`); }
 }
@@ -935,6 +1181,7 @@ function flyTo(c: [number, number], zoom = 18) { map!.flyTo({ center: c, zoom, p
 function onUiInput(e: Event) {
   const el = e.target as HTMLInputElement;
   if (el.id === 'wHub') { W.hub = Number(el.value); const v = document.querySelector('#wHubV'); if (v) v.textContent = `${W.hub} м`; clearTimeout((window as any).__wt); (window as any).__wt = setTimeout(renderAll, 120); return; }
+  if (el.id === 'pilotN') { S.pilotN = Number(el.value); const v = document.querySelector('#pilotNV'); if (v) v.textContent = fmt(S.pilotN); clearTimeout((window as any).__pt2); (window as any).__pt2 = setTimeout(refreshAkimatPanel, 100); return; }
   if (el.id === 'q') { clearTimeout(qTimer); const v = el.value.trim(); if (v.length < 3) { showDistricts(); return; } qTimer = setTimeout(() => geocode(v), 700); }
   if (el.id === 'panels') { S.panels = Number(el.value); updateRoofLayers(compute().rings); clearTimeout((window as any).__pt); (window as any).__pt = setTimeout(renderAll, 250); }
   if (el.id === 'sunMonth') { S.month = Number(el.value); S.day = 21; applySun(); syncSunUi(); }
@@ -951,6 +1198,8 @@ function onUiChange(e: Event) {
   const el = e.target as HTMLInputElement;
   if (el.id === 'q') return;
   if (el.id === 'wTurb') { W.tid = el.value; renderAll(); return; }
+  if (el.id === 'batCap') { S.batKwh = Number(el.value) || 5; renderAll(); return; }
+  if (el.id === 'pilotSub') { S.pilotSub = Number(el.value) || 30; refreshAkimatPanel(); return; }
   if (el.id === 'roofType') { S.flat = el.value === 'flat'; S.panels = -1; renderAll(); }
   if (el.id === 'coal') { S.hasCoal = el.checked; renderAll(); }
   if (el.id === 'coalToggle') { S.showCoal = el.checked; renderAll(); }
@@ -963,6 +1212,19 @@ function onUiChange(e: Event) {
 async function onUiClick(e: Event) {
   const el = (e.target as HTMLElement).closest('button') as HTMLButtonElement | null; if (!el || !map) return;
   const id = el.id;
+  if (el.dataset.akscope) {
+    S.akScope = el.dataset.akscope as any;
+    if (S.akScope === 'city') {
+      await ensureCityFootprints(app.city);
+      if (DISTRICTS[app.city].length > 1) map.flyTo({ center: CITIES[app.city].center, zoom: 12.2, pitch: 30, bearing: 0, duration: 1400, essential: true });
+    }
+    buildHeat(); refreshAkimatPanel(); return;
+  }
+  if (id === 'gpsBtn') {
+    if (navigator.geolocation) navigator.geolocation.getCurrentPosition((p) => { flyTo([p.coords.longitude, p.coords.latitude], 18.6); map!.once('moveend', () => map!.once('idle', () => selectAt([p.coords.longitude, p.coords.latitude]))); }, () => toast('Геолокация не разрешена в браузере — введите адрес в поиск'), { timeout: 7000 });
+    else toast('Геолокация недоступна в этом браузере');
+    return;
+  }
   if (el.dataset.tab) { if (el.dataset.tab === 'home' && S.showLeads) { S.showLeads = false; history.replaceState(null, '', '#/map'); } S.tab = el.dataset.tab; $('#sbody').scrollTop = 0; renderAll(); }
   if (el.dataset.district) { const d = DISTRICTS[app.city][Number(el.dataset.district)]; $('#sugg').classList.remove('show'); loadFootprints(app.city, d.id); flyTo(d.center, 16.6); }
   if (el.dataset.pick) { const [c, dId] = el.dataset.pick.split('/') as [CityId, string]; const d = districtOf(c, dId); if (c !== app.city) switchCity(c); loadFootprints(c, d.id); S.tab = 'home'; map.flyTo({ center: d.center, zoom: 16.4, pitch: S.mode3d ? 55 : 0, bearing: -20, duration: 2000, essential: true }); renderAll(); }
@@ -1035,9 +1297,9 @@ async function onUiClick(e: Event) {
 }
 
 function switchCity(c: CityId) {
-  setCity(c); S.terrain = !!TERRAIN_DEFAULT[c]; applyTerrain(); clearHover(); S.roof = null; S.yield = null; S.assumptions = loadAssumptions(c); S.person = false;
+  setCity(c); S.terrain = !!TERRAIN_DEFAULT[c]; S.akScope = 'district'; applyTerrain(); clearHover(); S.roof = null; S.yield = null; S.assumptions = loadAssumptions(c); S.person = false;
   map?.jumpTo({ center: CITIES[c].center, zoom: CITIES[c].zoom, pitch: S.mode3d ? 60 : 0, bearing: S.mode3d ? -20 : 0 });
-  S.district = DISTRICTS[c][0].id; setOsmFilter(); loadFootprints(c, S.district); renderAll();
+  S.district = DISTRICTS[c][0].id; setOsmFilter(); loadFootprints(c, S.district); if (S.choro) setData('osm-choro', empty); renderAll();
 }
 async function openSaved(hid: string) {
   const h = await api.houses.get(hid).catch(() => undefined); if (!h || !map) return;
@@ -1096,7 +1358,12 @@ function setLayer(id: string, on: boolean) {
   if (!map) return;
   if (id === 'sat') { S.sat = on; map.setLayoutProperty('sat', 'visibility', on ? 'visible' : 'none'); }
   if (id === 'terrain') { S.terrain = on; applyTerrain(); }
-  if (id === 'choro') { S.choro = on; map.setPaintProperty('ms-3d', 'fill-extrusion-color', msColor()); }
+  if (id === 'choro') {
+    S.choro = on;
+    map.setPaintProperty('ms-3d', 'fill-extrusion-color', msColor());
+    if (map.getLayer('osm-choro')) map.setLayoutProperty('osm-choro', 'visibility', on ? 'visible' : 'none');
+    if (on) { void ensureCityFootprints(app.city); refreshOsmChoro(); } else setData('osm-choro', empty);
+  }
   if (id === 'osm') { S.osm = on; map.setLayoutProperty('osm-3d', 'visibility', on ? 'visible' : 'none'); }
   if (id === 'sun') { S.sunOn = on; applySun(); }
   renderCtrls(); renderLegend(); hydrateIcons();
@@ -1122,10 +1389,12 @@ function renderLayersPop() {
     ${row('sat', S.sat, 'satellite', 'Спутник', 'Esri World Imagery — демо')}
     ${row('osm', S.osm, 'building', 'Здания OpenStreetMap', 'объёмы из тайлов')}
     <div class="seg wide" style="margin:8px 0 2px"><button data-mapstyle="light" class="${app.theme === 'light' ? 'on' : ''}">${ic('sun')} Светлая</button><button data-mapstyle="dark" class="${app.theme === 'dark' ? 'on' : ''}">${ic('moon')} Тёмная</button></div>
-    <div class="pop-sec">Режимы</div>
+    <div class="pop-sec">Режимы и разделы</div>
     <div class="tools two">
       ${tool('modeAkimat', 'landmark', 'Экран акимата', 'data-tab="akimat"')}
       <a class="tool" href="#/map?leads=1">${ic('map-pinned')}<span>Заявки (монтажник)</span></a>
+      <a class="tool" href="#/shop">${ic('shopping-bag')}<span>Каталог СЭС и АКБ</span></a>
+      <a class="tool" href="#/help">${ic('book-open')}<span>Справка и формулы</span></a>
     </div>`;
   hydrateIcons();
 }
@@ -1203,7 +1472,20 @@ export function asstCtx(): AsstCtx {
     sources: S.assumptions.map((x) => ({ key: x.key, label: x.label, value: x.value, unit: x.unit, src: x.source.label, url: x.source.url, estimate: !!x.source.estimate })),
   };
 }
-const asstOpts = () => ({ getCtx: asstCtx, houseId: () => S.savedHouseId || undefined, onRecalc: (n: number) => { S.panels = n; renderAll(); growPanels(900); } });
+const asstOpts = () => ({
+  getCtx: asstCtx,
+  houseId: () => S.savedHouseId || undefined,
+  onRecalc: (n: number) => { S.panels = n; renderAll(); growPanels(900); },
+  onAction: (act: { target: string; panels?: number }) => {
+    if (act.panels && act.panels > 0) S.panels = act.panels;
+    if (act.target === 'wind') { if (!S.roof) selectExample({ zoom: 19.6, pitch: 60, bearing: -25 }); setTimeout(() => openWind(), S.roof ? 20 : 650); return; }
+    if (act.target === 'editor') { if (!S.roof) selectExample({ zoom: 19.6, pitch: 60, bearing: -25 }); setTimeout(() => openRoofEditor(), S.roof ? 20 : 650); return; }
+    if (act.target === 'akimat') { S.tab = 'akimat'; renderAll(); return; }
+    if (act.target === 'roof_pitched') { S.flat = false; S.panels = -1; renderAll(); return; }
+    if (act.target === 'roof_flat') { S.flat = true; S.panels = -1; renderAll(); return; }
+    renderAll();
+  },
+});
 
 function shareUrl(): string | null {
   if (!S.roof) return null;
@@ -1211,13 +1493,16 @@ function shareUrl(): string | null {
   const st = { c: app.city, r: S.roof, h: S.roofH, f: S.flat, p: S.panels, k: S.hasCoal, u: A().monthlyUse, ...(e ? { e } : {}) };
   return `${location.origin}${location.pathname}#/map?s=${encodeShare(st)}`;
 }
-export interface ReportData { flat: boolean; at: string; city: string; c: LngLat; area: number; s: SolarResult; em: number[]; source: string; note: string; aspect: number; layout: string; use: number; tariff: number; plan: string[]; img: string; share: string; assumptions: { label: string; value: number; unit: string; est: boolean; src: string }[]; ins: ReturnType<typeof insulation>; hp: ReturnType<typeof heatPump>; rain: number; hasCoal: boolean; asst?: AsstCtx }
+export interface ReportData { flat: boolean; at: string; city: string; c: LngLat; area: number; s: SolarResult; em: number[]; source: string; note: string; aspect: number; layout: string; use: number; tariff: number; plan: string[]; img: string; share: string; assumptions: { label: string; value: number; unit: string; est: boolean; src: string }[]; ins: ReturnType<typeof insulation>; hp: ReturnType<typeof heatPump>; rain: number; hasCoal: boolean; asst?: AsstCtx; kitNote?: string; windNote?: string }
 function saveReport() {
   const { area, s } = compute(); if (!s || !S.roof) return;
   const a = A(); let img = '';
   try { img = map!.getCanvas().toDataURL('image/jpeg', 0.82); } catch { /* */ }
+  const kitNote = cartSummary(readCart()).noteText || sessionStorage.getItem('ks-lead-kit') || '';
+  const windNote = lastWind ? `${lastWind.t.name}, мачта ${W.hub} м: ≈${fmt(lastWind.kwh)} кВт·ч/год, ≈${fmt(lastWind.tg)} ₸/год (не CFD)` : '';
   const d: ReportData = { flat: S.flat, at: new Date().toISOString(), city: CITIES[app.city].name, c: centroid(S.roof), area, s, em: S.yield!.E_m, source: S.yield!.source === 'pvgis-live' ? 'PVGIS live' : 'PVGIS (заранее посчитано)', note: S.yield!.note, aspect: S.aspect, layout: S.layoutMode, use: a.monthlyUse, tariff: a.tariff, plan: planSteps(s), img, share: shareUrl() || '',
-    assumptions: S.assumptions.map((x) => ({ label: x.label, value: x.value, unit: x.unit, est: !!x.source.estimate, src: x.source.label })), ins: insulation(a), hp: heatPump(a), rain: rainwater(area, CITIES[app.city].precipMm, a).m3, hasCoal: S.hasCoal, asst: asstCtx() };
+    assumptions: S.assumptions.map((x) => ({ label: x.label, value: x.value, unit: x.unit, est: !!x.source.estimate, src: x.source.label })), ins: insulation(a), hp: heatPump(a), rain: rainwater(area, CITIES[app.city].precipMm, a).m3, hasCoal: S.hasCoal, asst: asstCtx(),
+    ...(kitNote ? { kitNote } : {}), ...(windNote ? { windNote } : {}) };
   try { sessionStorage.setItem('ks-report', JSON.stringify(d)); } catch { d.img = ''; sessionStorage.setItem('ks-report', JSON.stringify(d)); }
 }
 
@@ -1296,9 +1581,11 @@ export async function runTour() {
 (window as any).__ML = maplibregl;
 (window as any).__distCenter = () => districtOf(app.city, S.district).center;
 
-// ---------- v4: заявка с согласием на обработку данных ----------
+// ---------- v4: заявка с согласием на обработку данных (+ смета из встроенного каталога v5.3) ----------
 export function leadFormHtml(prefill: { name?: string; phone?: string } = {}): string {
+  const kitNote = cartSummary(readCart()).noteText || (typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('ks-lead-kit') : '') || '';
   return `<div class="card form" style="display:grid;gap:8px">
+    ${kitNote ? `<p class="xs muted" style="padding:6px 8px;background:var(--bg);border-radius:6px;border:1px solid var(--line)">${ic('shopping-bag')} ${esc(kitNote)}</p>` : ''}
     <input id="lname" placeholder="Имя" maxlength="80" value="${esc(prefill.name ?? '')}" aria-label="Имя"><input id="lphone" placeholder="Телефон" maxlength="30" inputmode="tel" value="${esc(prefill.phone ?? '')}" aria-label="Телефон">
     <label class="chk small"><input type="checkbox" id="lconsent"> Согласен(на) на обработку персональных данных для подбора монтажника (Закон РК «О персональных данных и их защите»). Контакты увидит только монтажник, который возьмёт заявку.</label>
     <p class="bad small" id="leadErr" role="alert"></p>
@@ -1309,8 +1596,9 @@ async function submitLead() {
   const { area, s } = compute(); if (!s || !S.roof) return; const c = centroid(S.roof);
   const err = $('#leadErr'); const consent = ($('#lconsent') as HTMLInputElement)?.checked;
   if (!consent) { err.textContent = 'Отметьте согласие на обработку данных'; return; }
+  const kitNote = cartSummary(readCart()).noteText || sessionStorage.getItem('ks-lead-kit') || '';
   try {
-    await api.leads.create({ houseId: S.savedHouseId || undefined, city: app.city, district: S.district, lat: c[1], lon: c[0], roofM2: area, kwp: s.kwp, measures: planSteps(s).slice(0, 6), contactName: ($('#lname') as HTMLInputElement).value, phone: ($('#lphone') as HTMLInputElement).value, consent: true });
+    await api.leads.create({ houseId: S.savedHouseId || undefined, city: app.city, district: S.district, lat: c[1], lon: c[0], roofM2: area, kwp: s.kwp, measures: planSteps(s).slice(0, 6), ...(kitNote ? { note: kitNote.slice(0, 290) } : {}), contactName: ($('#lname') as HTMLInputElement).value, phone: ($('#lphone') as HTMLInputElement).value, consent: true });
     $('#leadForm').innerHTML = `<p class="small good">${ic('check')} Заявка создана. Статус — в <a href="#/cabinet">Кабинете</a>.</p>`; hydrateIcons();
   } catch (e) {
     if (e instanceof ApiError && e.status === 404) { S.savedHouseId = ''; return submitLead(); }
