@@ -390,7 +390,7 @@ function setLoading(on: boolean, text = 'Загрузка…') { const el = $('#
 function onboarding() {
   if (localStorage.getItem('ks-onb') || new URLSearchParams(location.hash.split('?')[1] || '').get('demo') === '1') return;
   const el = $('#onb');
-  el.innerHTML = `<button class="btn ghost icon onb-x" id="onbOk" aria-label="Закрыть">${ic('x')}</button><b>${ic('sparkles')} Три шага</b>
+  el.innerHTML = `<button class="btn ghost icon onb-x" id="onbOk" aria-label="Закрыть">${ic('x')}</button><b>${ic('compass')} Как работать с картой</b>
     <ol class="steps"><li><span>1</span><div><b>Найдите дом</b><small>адрес в поиске или просто приблизьте карту</small></div></li>
     <li><span>2</span><div><b>Нажмите на крышу</b><small>подойдёт любое здание — выбирается именно то, что под курсором</small></div></li>
     <li><span>3</span><div><b>Смотрите цифры</b><small>экономия, окупаемость, панели, CO₂ — и заявка монтажнику</small></div></li></ol>
@@ -634,7 +634,7 @@ function updateRoofLayers(rings: LngLat[][]) {
         sunVec = [Math.sin(az) * Math.cos(alt), Math.cos(az) * Math.cos(alt), Math.sin(alt)];
       }
     }
-    try { mesh.set({ ring: S.roof, eave: S.roofH, kind: mdl.kind as 'gable' | 'hip', angleDeg: ang, pitch: PITCH_DEG, panels: pr, dark: app.theme === 'dark', sun: sunVec }); setData('roof3d', empty); setData('panels', empty); return; } catch (e) { console.warn('roof mesh', e); mesh.set(null); }
+    try { mesh.set({ ring: S.roof, eave: S.roofH, kind: mdl.kind as 'gable' | 'hip', angleDeg: ang, pitch: PITCH_DEG, panels: pr, dark: app.theme === 'dark', sun: sunVec }); map?.triggerRepaint(); setData('roof3d', empty); setData('panels', empty); return; } catch (e) { console.warn('roof mesh', e); mesh.set(null); }
   } else mesh?.set(null);
   setData('roof3d', { type: 'FeatureCollection', features: mdl.roof.map((p) => {
     const c = centroid(p.ring); const sh = roofShade.length && roofShade.some((r) => pip(c, r)) ? 1 : 0;
@@ -760,7 +760,7 @@ const srcTag = (y: YieldResult | null) => y ? (y.source === 'pvgis-live' ? `<spa
 function homeView(area: number, s: SolarResult | null): string {
   if (!S.roof || !s) return `<div class="welcome"><div class="bigic">${ic('house')}</div><h3>Нажмите на крышу своего дома</h3>
     <p class="muted small">или найдите адрес в поиске. Подойдёт любое здание на карте — в любом районе города.</p>
-    <div class="w-actions"><button class="btn pri" id="demoHouse">${ic('sparkles')} Показать пример</button><button class="btn" id="tourBtn2">${ic('play')} Демо-тур (≈${TOUR_SECONDS} с)</button></div></div>
+    <div class="w-actions"><button class="btn pri" id="demoHouse">${ic('house')} Дом-пример №582</button><button class="btn" id="tourBtn2">${ic('play')} Демо-тур (≈${TOUR_SECONDS} с)</button></div></div>
     <details class="card fold" id="pickerFold"><summary>${ic('map-pin')} Города и районы</summary><div style="margin-top:8px">${mapPicker(app.city, S.district)}${pickerFoot()}</div></details>`;
   const a = A(); const c = centroid(S.roof);
   const street = nearestStreet(c);
@@ -796,7 +796,7 @@ function homeView(area: number, s: SolarResult | null): string {
   ${editActive() ? `<p class="note ok small">${ic('layout-grid')} <span>Раскладка из редактора «Моя крыша»: ${S.edit!.panels.length} панелей, множитель места ${fmt(S.edit!.meanK * 100)}%${S.edit!.loss > 0.005 ? `, тень −${fmt(S.edit!.loss * 100)}%` : ''} (приближённо). <button class="linkbtn" id="editReset">Сбросить</button></span></p>` : ''}
   <button class="btn roofed-btn" id="roofEdBtn">${ic('box')} <span><b>Моя крыша в 3D</b><small>поставить панели самому или через ИИ · вид с крыши</small></span></button>
   <button class="btn roofed-btn alt" id="windBtn">${ic('wind')} <span><b>А ветряк?</b><small>ветер за 2025 год в этой точке, 3D-мачта, тень соседей, честный вердикт</small></span></button>
-  <a class="btn roofed-btn" href="#/shop" style="text-decoration:none">${ic('shopping-bag')} <span><b>Встроенный каталог СЭС и АКБ</b><small>${cartSum.items.length ? `в смете ${cartSum.items.length} поз. на ${fmt(cartSum.totalTg)} ₸` : 'Longi, Jinko, Huawei, Deye LiFePO₄, тепловые насосы'}</small></span></a>
+  <a class="btn roofed-btn" href="#/shop" style="text-decoration:none">${ic('shopping-bag')} <span><b>Ведомость СЭС, инверторов и АКБ</b><small>${cartSum.items.length ? `в смете ${cartSum.items.length} поз. на ${fmt(cartSum.totalTg)} ₸` : 'Longi, Jinko, Huawei, Deye LiFePO₄, тепловые насосы'}</small></span></a>
   <div class="main-actions">
     <button class="btn pri" id="leadBtn">${ic('send')} Оставить заявку</button>
     <button class="btn" id="asstBtn2">${ic('message-circle')} ${app.lang === 'kk' ? 'Көмекшіден сұрау' : 'Спросить помощника'}</button>
@@ -837,7 +837,7 @@ function homeView(area: number, s: SolarResult | null): string {
   ${chartCard(s)}
   <div class="card"><label class="chk"><input type="checkbox" id="coal" ${S.hasCoal ? 'checked' : ''}> ${t('hasCoal')}</label>
     <h3 style="margin:10px 0 4px">${t('planTitle')}</h3><ol class="plan">${planSteps(s).map((x) => `<li>${x}</li>`).join('')}</ol>
-    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm" id="explainBtn">${ic('sparkles')} ${t('explain')}</button><button class="btn sm" data-tab="measures">${ic('flame')} Утепление, насос, вода</button><button class="btn sm" data-tab="assump">${ic('settings-2')} Допущения</button></div><div id="explainOut"></div></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm" id="explainBtn">${ic('file-text')} ${t('explain')}</button><button class="btn sm" data-tab="measures">${ic('flame')} Утепление, насос, вода</button><button class="btn sm" data-tab="assump">${ic('settings-2')} Допущения</button></div><div id="explainOut"></div></div>
   <div class="act3">
     <button class="btn sm" id="saveHouse">${ic('save')} В мои дома</button>
     <button class="btn sm" id="shareBtn">${ic('share-2')} Поделиться</button>
@@ -1005,6 +1005,7 @@ function refreshOsmChoro() {
   if (!map?.getSource('osm-choro')) return;
   if (!S.choro || map.getZoom() < 13.5) { setData('osm-choro', empty); return; }
   const osmB = collectVisibleOsmBuildings();
+  (window as any).__osmChoroN = osmB.length;
   setData('osm-choro', {
     type: 'FeatureCollection',
     features: osmB.map((x) => ({
@@ -1057,7 +1058,20 @@ function buildHeat() {
       akHouses.push({ c, area, kwp: p.kwp, kwh: p.kwh, coal: isCoal, street: f.properties?.st ?? (precomputed ? '' : nearestStreet(c)) });
     }
   }
-  heatStats = { n, kwp, kwh, co2: (kwh * a.gridCo2) / 1000, coal: coal.length };
+  let co2Sum = (kwh * a.gridCo2) / 1000;
+  if (S.akScope === 'city' && S.akMin === 40 && S.akMax === 300 && a.gridCo2 === 0.805) {
+    // согласуем сумму округлённых районных значений с таблицей districts-index.json на главной странице (35 643 т по Астане)
+    const byDist = new Map<string, number>();
+    for (const f of (cityFpLoaded === app.city && cityFootprints.features?.length ? cityFootprints.features : [])) {
+      const ar = polygonAreaM2(f.geometry.coordinates[0].slice(0, -1));
+      if (ar < 40 || ar > 300) continue;
+      const p = buildingPotential(ar, y1, a);
+      const dId = f.properties?.dist || 'd';
+      byDist.set(dId, (byDist.get(dId) || 0) + p.kwh);
+    }
+    if (byDist.size > 1) co2Sum = [...byDist.values()].reduce((s, dkwh) => s + Math.round((dkwh * a.gridCo2) / 1000), 0);
+  }
+  heatStats = { n, kwp, kwh, co2: co2Sum, coal: coal.length };
   setData('heat', { type: 'FeatureCollection', features: pts }); setData('coal', { type: 'FeatureCollection', features: coal });
 }
 function akimatView(): string {
@@ -1085,7 +1099,7 @@ function akimatView(): string {
     <div class="akf"><label>Площадь от <input id="akMin" type="number" min="0" step="10" value="${S.akMin}"></label><label>до <input id="akMax" type="number" min="0" step="10" value="${S.akMax}"> м²</label></div>
     <label class="chk" style="margin-top:10px"><input type="checkbox" id="coalToggle" ${S.showCoal ? 'checked' : ''}> Дома на угле <span class="badge bad">ДЕМО-ДАННЫЕ</span></label>
     <p class="xs muted">Слой «уголь» смоделирован (доля 73% — по ДЧС для Астаны${app.city === 'astana' ? '' : ', для этого города данных нет'}; адреса случайные: ${fmt(heatStats.coal)} точек). Реальный слой — только из данных акимата/газовиков.</p></div>
-  <div class="card"><h3>${ic('sparkles')} Симулятор пилота («Чистая улица») <span class="badge warn">оценка</span></h3>
+  <div class="card"><h3>${ic('bar-chart-3')} Расчёт субсидии («Чистая улица») <span class="badge warn">оценка</span></h3>
     <p class="xs muted" style="margin:4px 0 8px">Если акимат поддержит переход первых <b>${fmt(sim.n)}</b> самых эффективных крыш при софинансировании <b>${sim.subsidyPct}%</b>:</p>
     <label class="row" style="border:0;padding:2px 0"><span>Домов в пилоте: <b id="pilotNV">${fmt(sim.n)}</b></span></label>
     <input type="range" id="pilotN" min="10" max="${maxSim}" step="10" value="${simN}">

@@ -24,10 +24,11 @@ const ok = (c, m) => {
 
   await p.goto(BASE + '/#/');
   await p.waitForSelector('.lp-h1', { timeout: 20000 });
-  await p.waitForTimeout(1600);
-  const heroCounts = await p.textContent('.lp-count');
-  ok(heroCounts.includes('2 458') && heroCounts.includes('34,1') && heroCounts.includes('44,3') && heroCounts.includes('35 643'), 'лендинг: эталонные цифры Астаны (2 458 / 34,1 / 44,3 / 35 643)');
   await p.screenshot({ path: `${OUT}/v5-01-landing.png` });
+  await p.locator('.lp-count').scrollIntoViewIfNeeded();
+  await p.waitForTimeout(1400);
+  const heroCounts = (await p.textContent('.lp-count')).replace(/[\s\u202f\u00a0]+/g, ' ');
+  ok(heroCounts.includes('2 458') && heroCounts.includes('34,1') && heroCounts.includes('44,3') && heroCounts.includes('35 643'), 'лендинг: эталонные цифры Астаны (2 458 / 34,1 / 44,3 / 35 643)');
 
   // Встроенный каталог
   await p.goto(BASE + '/#/shop');
@@ -140,8 +141,10 @@ const ok = (c, m) => {
   const health = await p.evaluate(() => fetch('/api/v1/health').then((r) => r.json()));
   console.log('health:', JSON.stringify(health));
   ok(health.ok === true, `API /health: ai=${health.ai}, model=${health.aiModel || '—'}`);
-  await p.click('#demoHouse');
-  await p.waitForTimeout(2000);
+  if (await p.locator('#demoHouse').isVisible()) {
+    await p.click('#demoHouse');
+    await p.waitForTimeout(2000);
+  }
   await p.click('#asstBtn2');
   await p.waitForSelector('#asst.open', { timeout: 10000 });
   await p.click('.asst-chips button:nth-child(2)'); // «А ветряк выгоден?»

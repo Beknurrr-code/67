@@ -1,5 +1,5 @@
-// Чат-ассистент: панель сбоку карты и на странице отчёта. Стриминг из /api/v1/chat (SSE),
-// без ключа ИИ — офлайн-режим по правилам с честной пометкой «без ИИ».
+// Чат-инженер: панель сбоку карты и на странице отчёта. Стриминг из /api/v1/chat (SSE),
+// без ключа ИИ — локальный расчёт по тем же формулам с честной пометкой «без ИИ».
 import type { AsstCtx, Lang, LeadDraft } from './tools';
 import { offlineReply, fmtRecalc, fmtHeating, fmtAssumption, fmtWind, fmtBattery25, fmtCatalog, leadText, type ToolEvent } from './offline';
 import { writeCart } from '../shop/catalog';
@@ -16,26 +16,29 @@ export interface AsstOpts {
 }
 
 const T = {
-  title: { ru: 'Ассистент', kk: 'Көмекші' },
-  ph: { ru: 'Спросите про ваш дом, ветряк, АКБ или каталог…', kk: 'Үйіңіз, жел, АКБ немесе каталог туралы сұраңыз…' },
-  rules: { ru: 'без ИИ: правила', kk: 'ЖИ-сіз: ережелер' },
-  hello: { ru: 'Здравствуйте! Я считаю только по формулам сервиса, PVGIS и ERA5 — чисел «от себя» не называю. Спросите про панели, ветряк, резерв АКБ на 25 лет, подбор из каталога или отопление.', kk: 'Сәлеметсіз бе! Мен тек сервис формулалары, PVGIS және ERA5 бойынша есептеймін — өз бетімше сан айтпаймын.' },
+  title: { ru: 'Инженерный помощник', kk: 'Инженер-көмекші' },
+  ph: { ru: 'Например: хватит ли 6 панелей, выгоден ли ветряк, какой инвертор взять…', kk: 'Мысалы: 6 панель жете ме, жел генераторы тиімді ме…' },
+  rules: { ru: 'формулы (без LLM)', kk: 'формулалар (ЖИ-сіз)' },
+  hello: {
+    ru: 'Назовите задачу по дому — посчитаю по спутниковым таблицам PVGIS, часовому ветру ERA5 и тарифам РЭК 2026 года. Могу сравнить уголь с газом и насосом, прикинуть резерв LiFePO₄ на случай обрыва линии или собрать ведомость оборудования.',
+    kk: 'Үй бойынша сұрағыңызды жазыңыз — PVGIS, ERA5 жел дерегі және 2026 жылғы тарифтер бойынша нақты есептеп беремін.',
+  },
   chips: {
-    ru: ['Сколько даст оптимум?', 'А ветряк выгоден?', 'АКБ и выгода за 25 лет', 'Подбери комплект из каталога', 'Уголь, газ или насос?', 'Оформить заявку'],
-    kk: ['Оңтайлы нұсқа қанша береді?', 'Жел генераторы тиімді ме?', 'АКБ және 25 жылдық пайда', 'Каталогтан жиынтық таңда', 'Көмір, газ әлде сорғы?', 'Өтінім беру'],
+    ru: ['Сколько даст оптимум?', 'А ветряк во дворе окупится?', 'Резерв АКБ и расчёт на 25 лет', 'Подбери комплект в бюджет', 'Уголь, газ или тепловой насос?', 'Черновик заявки бригаде'],
+    kk: ['Оңтайлы нұсқа қанша береді?', 'Жел генераторы тиімді ме?', 'АКБ және 25 жылдық есеп', 'Жиынтық таңдау', 'Көмір, газ әлде сорғы?', 'Өтінім жобасы'],
   },
 } as const;
 
 let msgs: Msg[] = [];
 let lang: Lang = 'ru';
-let aiName: string | null | undefined; // undefined — ещё не проверяли
+let aiName: string | null | undefined;
 let busy = false;
 let opts: AsstOpts;
 let host: HTMLElement | null = null;
 
 async function detectAi(): Promise<string | null> {
   if (aiName !== undefined) return aiName ?? null;
-  try { const r = await fetch('/api/v1/health'); const j = await r.json(); aiName = j.ai === 'ollama' ? `Ollama Cloud${j.aiModel ? ' · ' + j.aiModel : ''}` : j.ai ?? null; } catch { aiName = null; }
+  try { const r = await fetch('/api/v1/health'); const j = await r.json(); aiName = j.ai === 'ollama' ? `Ollama${j.aiModel ? ' · ' + j.aiModel : ''}` : j.ai ?? null; } catch { aiName = null; }
   return aiName ?? null;
 }
 
@@ -43,7 +46,7 @@ export function openAssistant(container: HTMLElement, o: AsstOpts, prompt?: stri
   opts = o; lang = o.getCtx().lang;
   let el = container.querySelector<HTMLElement>('#asst');
   if (!el) {
-    el = document.createElement('section'); el.id = 'asst'; el.className = 'glass asst'; el.setAttribute('aria-label', 'Ассистент');
+    el = document.createElement('section'); el.id = 'asst'; el.className = 'glass asst'; el.setAttribute('aria-label', 'Инженерный помощник');
     container.appendChild(el); el.addEventListener('click', onClick); el.addEventListener('submit', onSubmit);
   }
   host = el; el.hidden = false; requestAnimationFrame(() => el!.classList.add('open'));
@@ -57,7 +60,7 @@ export const assistantOpen = () => !!host && !host.hidden;
 
 function renderHead() {
   const h = host?.querySelector('#asstHead'); if (!h) return;
-  const badge = aiName ? `<span class="badge ok" title="Ключ ИИ задан на сервере">${ic('sparkles')} ИИ · ${esc(aiName)}</span>` : `<span class="badge warn" title="Ключ ИИ (OLLAMA_API_KEY / GEMINI_API_KEY / GROQ_API_KEY в .env.local) не подключён — ответы по правилам, те же формулы">${ic('list-checks')} ${T.rules[lang]}</span>`;
+  const badge = aiName ? `<span class="badge ok" title="Языковая модель вызывает расчётные функции на сервере">${ic('zap')} ${esc(aiName)}</span>` : `<span class="badge warn" title="Ключ языковой модели не задан — отвечают детерминированные правила по тем же формулам">${ic('list-checks')} ${T.rules[lang]}</span>`;
   h.innerHTML = `<b>${ic('message-circle')} ${T.title[lang]}</b>${badge}<span style="flex:1"></span>
     <div class="seg sm"><button data-alang="ru" class="${lang === 'ru' ? 'on' : ''}">RU</button><button data-alang="kk" class="${lang === 'kk' ? 'on' : ''}">KZ</button></div>
     <button class="btn ghost icon" id="asstClose" aria-label="Закрыть">${ic('x')}</button>`;
@@ -72,7 +75,7 @@ function render() {
 }
 const scrollLog = () => { const l = host?.querySelector('#asstLog'); if (l) l.scrollTop = l.scrollHeight; };
 const n0 = (x: number) => Math.round(x).toLocaleString('ru-RU');
-const fmtText = (s: string) => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/(https?:\/\/[^\s<)]+)/g, '<a href="$1" target="_blank" rel="noopener">источник</a>').replace(/\n/g, '<br>');
+const fmtText = (s: string) => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/(https?:\/\/[^\s<)]+)/g, '<a href="$1" target="_blank" rel="noopener">источник ↗</a>').replace(/\n/g, '<br>');
 
 function dispatchUiAction(r: any) {
   if (!r?.ok || !r.target) return;
@@ -86,44 +89,44 @@ function toolHtml(t: ToolEvent, i: number, mi: number): string {
   if (t.name === 'recalc_panels') return `<div class="asst-card"><div class="k4">
       <div><span>кВт</span><b>${String(r.kwp).replace('.', ',')}</b></div><div><span>кВт·ч/год</span><b>${n0(r.kwhYear)}</b></div>
       <div><span>₸/год</span><b>${n0(r.savingsTgYear)}</b></div><div><span>${lang === 'kk' ? 'өтелу' : 'окупаемость'}</span><b>${r.paybackYears ?? '—'}</b></div></div>
-      <div class="xs muted">${r.panels} / ${r.maxPanels} · ${esc(r.basis)}</div>
-      ${opts.onRecalc ? `<button class="btn sm" data-apply="${r.panels}">${ic('check')} ${lang === 'kk' ? 'Картада көрсету' : 'Показать на карте'}</button>` : ''}</div>`;
+      <div class="xs muted">${r.panels} из ${r.maxPanels} шт. · ${esc(r.basis)}</div>
+      ${opts.onRecalc ? `<button class="btn sm" data-apply="${r.panels}">${ic('check')} ${lang === 'kk' ? 'Картада көрсету' : 'Применить на карте'}</button>` : ''}</div>`;
   if (t.name === 'eval_wind') return `<div class="asst-card"><div class="k4">
       <div><span>мачта</span><b>${r.hubM} м</b></div><div><span>кВт·ч/год</span><b>${n0(r.kwhYear)}</b></div>
       <div><span>₸/год</span><b>${n0(r.savingsTgYear)}</b></div><div><span>КИУМ</span><b>${String(r.capacityFactorPct).replace('.', ',')}%</b></div></div>
       <div class="xs muted">${esc(r.turbine)} · ветер ${String(r.windAtHubMs).replace('.', ',')} м/с · <span class="badge warn">оценка, не CFD</span></div>
-      ${opts.onAction ? `<button class="btn sm" data-uact="wind">${ic('wind')} Открыть ветряк на карте</button>` : ''}</div>`;
+      ${opts.onAction ? `<button class="btn sm" data-uact="wind">${ic('wind')} Показать расчёт ветряка</button>` : ''}</div>`;
   if (t.name === 'calc_battery_25y') return `<div class="asst-card"><div class="k4">
-      <div><span>LCOE 25л</span><b>${String(r.lcoe25yTgPerKwh).replace('.', ',')} ₸</b></div><div><span>выгода 25л</span><b>+${n0(r.netProfit25yFlatTg)}</b></div>
+      <div><span>LCOE 25л</span><b>${String(r.lcoe25yTgPerKwh).replace('.', ',')} ₸</b></div><div><span>поток 25л</span><b>+${n0(r.netProfit25yFlatTg)}</b></div>
       <div><span>АКБ</span><b>${r.batteryKwh} кВт·ч</b></div><div><span>резерв</span><b>${String(r.backupHoursAt600W).replace('.', ',')} ч</b></div></div>
-      <div class="xs muted">Доплата за LiFePO₄ + гибрид ≈ ${n0(r.batteryCostTgEstimate)} ₸ <span class="badge warn">оценка</span></div></div>`;
+      <div class="xs muted">Надбавка за LiFePO₄ и гибридный инвертор ≈ ${n0(r.batteryCostTgEstimate)} ₸ <span class="badge warn">оценка</span></div></div>`;
   if (t.name === 'recommend_catalog') {
     const ids = [r.kit.id, ...(r.extras || []).map((x: any) => x.id)].join(',');
     return `<div class="asst-card">
-      <b class="small">${ic('shopping-bag')} ${esc(r.kit.title)}</b>
+      <b class="small">${ic('list-checks')} ${esc(r.kit.title)}</b>
       <div class="xs muted">${(r.extras || []).map((x: any) => `+ ${esc(x.title)}`).join(' · ')}</div>
-      <div class="xs" style="margin-top:4px">Итого смета: <b>${n0(r.totalBundleTgEstimate)} ₸</b> <span class="badge warn">оценка</span></div>
+      <div class="xs" style="margin-top:4px">Ориентир по железу: <b>${n0(r.totalBundleTgEstimate)} ₸</b> <span class="badge warn">оценка</span></div>
       <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap">
-        <button class="btn sm pri" data-putcart="${esc(ids)}">${ic('shopping-bag')} В смету и открыть каталог</button>
+        <button class="btn sm pri" data-putcart="${esc(ids)}">${ic('list-checks')} Перенести в ведомость СЭС</button>
       </div></div>`;
   }
-  if (t.name === 'ui_action') return `<div class="asst-card xs">${ic('check')} Выполнено действие: <b>${esc(r.target)}</b></div>`;
+  if (t.name === 'ui_action') return `<div class="asst-card xs">${ic('check')} Переключено: <b>${esc(r.target)}</b></div>`;
   if (t.name === 'compare_heating') {
     const row = (name: string, x: any, extra = '') => `<tr><td>${name}</td><td><b>${n0(x.costTgYear)}</b></td><td>${String(x.co2TonsYear).replace('.', ',')}</td><td>${x.smoke ? '<span class="bad">да</span>' : '<span class="good">нет</span>'}</td></tr>${extra}`;
     return `<div class="asst-card"><table class="cmp"><thead><tr><th></th><th>₸/год</th><th>т CO₂</th><th>${lang === 'kk' ? 'түтін' : 'дым'}</th></tr></thead><tbody>
       ${row(lang === 'kk' ? 'Көмір' : 'Уголь', r.coal)}${row('Газ' + (r.gas.priceIsEstimate ? ' *' : ''), r.gas)}${row(lang === 'kk' ? 'Сорғы' : 'Насос', r.heatPump)}</tbody></table>
-      <div class="xs muted">* ${esc(r.gas.priceSource)}. ${lang === 'kk' ? 'Бағалаулар' : 'Оценки'}: ${esc(r.estimates.join(', '))}.</div></div>`;
+      <div class="xs muted">* ${esc(r.gas.priceSource)}. ${lang === 'kk' ? 'Бағалаулар' : 'Допущения'}: ${esc(r.estimates.join(', '))}.</div></div>`;
   }
   if (t.name === 'get_assumption') return r.url ? `<div class="asst-card xs"><a href="${esc(r.url)}" target="_blank" rel="noopener">${ic('external-link')} ${esc(r.label)}</a>${r.estimate ? ' <span class="badge warn">оценка</span>' : ''}</div>` : '';
   if (t.name === 'create_lead_draft') {
     const d: LeadDraft = r.draft; const sent = (t as any).sent;
     if (sent) return `<div class="asst-card"><p class="small good">${ic('check')} ${lang === 'kk' ? 'Өтінім жіберілді. Мәртебесі — Кабинетте.' : 'Заявка отправлена. Статус — в'} <a href="#/cabinet">${lang === 'kk' ? '' : 'Кабинете'}</a></p></div>`;
     return `<form class="asst-card form lead-draft" data-draft="${mi}:${i}">
-      <b class="small">${ic('send')} ${lang === 'kk' ? 'Өтінім жобасы' : 'Черновик заявки'} <span class="badge warn">${lang === 'kk' ? 'жіберілмеген' : 'не отправлена'}</span></b>
-      <div class="xs">${esc(d.houseTitle)} · ${d.roofM2} м² · ${d.panels} пан. · ${String(d.kwp).replace('.', ',')} кВт</div>
+      <b class="small">${ic('send')} ${lang === 'kk' ? 'Өтінім жобасы' : 'Черновик заявки'} <span class="badge warn">${lang === 'kk' ? 'жіберілмеген' : 'ждёт подтверждения'}</span></b>
+      <div class="xs">${esc(d.houseTitle)} · ${d.roofM2} м² · ${d.panels} шт. · ${String(d.kwp).replace('.', ',')} кВт</div>
       <ul class="xs muted">${d.measures.map((m) => `<li>${esc(m)}</li>`).join('')}</ul>
-      <input name="name" placeholder="${lang === 'kk' ? 'Аты' : 'Имя'}" maxlength="80"><input name="phone" placeholder="${lang === 'kk' ? 'Телефон' : 'Телефон'}" maxlength="30" inputmode="tel">
-      <label class="chk xs"><input type="checkbox" name="consent"> ${lang === 'kk' ? 'Монтажшыны таңдау үшін дербес деректерімді өңдеуге келісемін (ҚР «Дербес деректер және оларды қорғау туралы» Заңы).' : 'Согласен(на) на обработку персональных данных для подбора монтажника (Закон РК «О персональных данных и их защите»).'}</label>
+      <input name="name" placeholder="${lang === 'kk' ? 'Аты-жөні' : 'Имя'}" maxlength="80"><input name="phone" placeholder="${lang === 'kk' ? 'Телефон' : 'Телефон'}" maxlength="30" inputmode="tel">
+      <label class="chk xs"><input type="checkbox" name="consent"> ${lang === 'kk' ? 'Монтажшыны таңдау үшін дербес деректерімді өңдеуге келісемін (ҚР Заңы).' : 'Согласен(на) на обработку персональных данных для передачи заявки подрядчику (Закон РК «О персональных данных и их защите»).'}</label>
       <p class="bad xs" data-err role="alert"></p>
       <div style="display:flex;gap:8px"><button class="btn pri sm" type="submit">${ic('send')} ${lang === 'kk' ? 'Жіберу' : 'Отправить'}</button><button class="btn ghost sm" type="button" data-dismiss="${mi}:${i}">${lang === 'kk' ? 'Бас тарту' : 'Отмена'}</button></div></form>`;
   }
@@ -131,7 +134,7 @@ function toolHtml(t: ToolEvent, i: number, mi: number): string {
 }
 function msgHtml(m: Msg, mi: number): string {
   const tools = (m.tools ?? []).map((t, i) => toolHtml(t, i, mi)).join('');
-  const tag = m.role === 'assistant' && m.mode ? `<span class="asst-tag">${m.mode === 'ai' ? 'ИИ' : (lang === 'kk' ? 'ЖИ-сіз' : 'без ИИ')}</span>` : '';
+  const tag = m.role === 'assistant' && m.mode ? `<span class="asst-tag">${m.mode === 'ai' ? 'расчёт + LLM' : (lang === 'kk' ? 'ЖИ-сіз' : 'без ИИ')}</span>` : '';
   return `<div class="msg ${m.role}">${m.text ? `<div class="bubble">${fmtText(m.text)}${tag}</div>` : (busy && mi === msgs.length - 1 ? '<div class="bubble typing"><i></i><i></i><i></i></div>' : '')}${tools}</div>`;
 }
 
@@ -146,7 +149,7 @@ async function send(text: string) {
     try {
       const history = msgs.slice(0, -1).filter((m) => m.text).slice(-12).map((m) => ({ role: m.role, text: m.text }));
       const r = await fetch('/api/v1/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ messages: history, ctx }) });
-      if (r.status === 429) { out.text = lang === 'kk' ? 'Сұрақтар тым көп — бір минуттан кейін қайталаңыз.' : 'Слишком много вопросов подряд — повторите через минуту.'; ok = true; }
+      if (r.status === 429) { out.text = lang === 'kk' ? 'Сұрақтар тым жиі — бір минуттан соң қайталаңыз.' : 'Лимит запросов в минуту исчерпан — подождите немного.'; ok = true; }
       else if (r.ok && r.body) { out.mode = 'ai'; await readStream(r, out); ok = !!(out.text || out.tools!.length); }
     } catch { /* сеть/сервер — офлайн */ }
   }
@@ -183,7 +186,7 @@ async function readStream(r: Response, out: Msg) {
         : t.name === 'calc_battery_25y' ? fmtBattery25(t.result, lang)
         : t.name === 'recommend_catalog' ? fmtCatalog(t.result, lang)
         : t.name === 'get_assumption' ? fmtAssumption(t.result, lang)
-        : t.name === 'ui_action' ? 'Готово, переключил экран.'
+        : t.name === 'ui_action' ? 'Переключил режим на карте.'
         : leadText(lang),
       )
       .join('\n');
@@ -195,13 +198,13 @@ function onClick(e: Event) {
   if (el.id === 'asstClose') return closeAssistant();
   if (el.dataset.alang) { lang = el.dataset.alang as Lang; return render(); }
   if (el.dataset.ask) return void send(el.dataset.ask);
-  if (el.dataset.apply) { opts.onRecalc?.(Number(el.dataset.apply)); toast(lang === 'kk' ? 'Картада жаңартылды' : 'Обновлено на карте'); return; }
+  if (el.dataset.apply) { opts.onRecalc?.(Number(el.dataset.apply)); toast(lang === 'kk' ? 'Картада жаңартылды' : 'Применено на карте'); return; }
   if (el.dataset.uact) { opts.onAction?.({ target: el.dataset.uact }); return; }
   if (el.dataset.putcart) {
     const ids = el.dataset.putcart.split(',').filter(Boolean);
     writeCart(ids.map((id) => ({ id, qty: 1 })));
     updateShopBadge();
-    toast('Комплект добавлен в смету');
+    toast('Позиции добавлены в спецификацию');
     location.hash = '#/shop';
     return;
   }
