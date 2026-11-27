@@ -1,0 +1,44 @@
+// Проверка v4-районов в браузере: карточки на лендинге → карта района → дом → экран акимата; авто-подгрузка района.
+import { chromium } from '@playwright/test';
+const BASE = process.env.BASE || 'http://localhost:4173', OUT = process.env.OUT || '/workspace/kun-shatyr-shots/v4';
+const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); console.log('✓', m); };
+const ctx = await b.newContext({ viewport: { width: 1440, height: 900 } }); await ctx.addInitScript(() => localStorage.setItem('ks-onb', '1'));
+const p = await ctx.newPage(); const errs = []; p.on('pageerror', (e) => errs.push(e.message));
+await p.goto(BASE + '/#/'); await p.waitForSelector('#cities .dcard');
+ok(await p.locator('#cities .dcard').count() === 11, '11 карточек районов на лендинге');
+await p.locator('#cities').scrollIntoViewIfNeeded(); await p.waitForTimeout(800); await p.locator('#cities').screenshot({ path: `${OUT}/c01-landing-cities.png` });
+await p.click('a.dcard[href*="city=shymkent"]'); await p.waitForFunction(() => window.__ready === true, null, { timeout: 60000 }); await p.waitForTimeout(3000);
+ok(await p.inputValue('#city') === 'shymkent', 'открыт Шымкент');
+const sel = () => p.evaluate(() => window.__selectExample({ zoom: 19.2, pitch: 58, bearing: -25 }));
+await sel(); await p.waitForSelector('.kpis', { timeout: 30000 }); await p.waitForTimeout(4000);
+const kpi = await p.evaluate(() => [...document.querySelectorAll('.kpi b')].map((x) => x.textContent));
+console.log('Шымкент, дом у центра Кайтпаса:', kpi, await p.textContent('#crumbs'));
+ok(kpi.length === 4, 'расчёт дома в Шымкенте'); await p.screenshot({ path: `${OUT}/c02-shymkent-house.png` });
+await p.click('#layersBtn'); await p.click('#modeAkimat'); await p.waitForTimeout(2500);
+const ak = await p.evaluate(() => [...document.querySelectorAll('#sbody .kpi')].map((x) => x.innerText.replace(/[\s\u202f\u00a0]+/g, ' ')));
+console.log('акимат Кайтпас:', ak); ok(ak[0].includes('2 853'), 'экран акимата = карточке района (2 853 дома)');
+await p.screenshot({ path: `${OUT}/c03-shymkent-akimat.png` });
+await p.click('#modeBack');
+// Усть-Каменогорск: рельеф по умолчанию
+await p.selectOption('#city', 'ust-kamenogorsk'); await p.waitForTimeout(1500);
+await p.evaluate(() => window.__map.jumpTo({ center: [82.524, 49.944], zoom: 14.3, pitch: 72, bearing: 140 })); await p.waitForTimeout(6000);
+ok(await p.evaluate(() => !!window.__map.getTerrain()), 'рельеф включён для Усть-Каменогорска');
+await p.screenshot({ path: `${OUT}/c04-ust-kamenogorsk-terrain.png` });
+// Астана: карточка Тельмана → авто-подгрузка, затем обратно в Кенесары
+await p.selectOption('#city', 'astana'); await p.waitForTimeout(1500);
+ok(await p.evaluate(() => window.__S.district) === 'kenesary', 'Астана по умолчанию — Кенесары');
+await p.evaluate(() => { const d = document.querySelector('#pickerFold'); if (d) d.open = true; }); await p.click('.sheet [data-pick="astana/telmana"]'); await p.waitForTimeout(3500);
+ok(await p.evaluate(() => window.__S.district) === 'telmana', 'карточка района загрузила Тельмана');
+await p.screenshot({ path: `${OUT}/c05-astana-telmana.png` });
+await p.evaluate(() => window.__map.jumpTo({ center: [71.4425, 51.1745], zoom: 16.5 })); await p.waitForTimeout(2500);
+ok(await p.evaluate(() => window.__S.district) === 'kenesary', 'при переходе карты район Кенесары подгрузился сам');
+await p.evaluate(() => window.__selectExample({ zoom: 19.3, pitch: 58, bearing: -25 })); await p.waitForTimeout(5000);
+const k2 = await p.evaluate(() => [...document.querySelectorAll('.kpi b')].map((x) => x.textContent.replace(/\s/g, ' '))); console.log('дом 582:', k2);
+const kwhL = (await p.textContent('.kwh-line')).replace(/\s/g, ' ');
+ok(k2[0].includes('200 422') && kwhL.includes('6 426') && k2[1].includes('9,4') && k2[3].includes('5,2'), 'дом-пример 582: 200 422 ₸, 6 426 кВт·ч, 9,4 года, 5,2 т');
+await p.click('#layersBtn'); await p.click('#modeAkimat'); await p.waitForTimeout(2500);
+const ak2 = await p.evaluate(() => [...document.querySelectorAll('#sbody .kpi')].map((x) => x.innerText.replace(/[\s\u202f\u00a0]+/g, ' ')));
+ok(ak2.join('|') === 'Домов 1 158|Потенциал 15,9 МВт|Выработка 20,6 ГВт·ч/год|Минус CO₂ 16 619 т/год', 'Кенесары: 1 158 / 15,9 / 20,6 / 16 619');
+ok(!errs.length, 'без ошибок JS ' + errs.join(';'));
+await b.close();

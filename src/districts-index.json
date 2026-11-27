@@ -1,0 +1,90 @@
+{
+ "astana/kenesary": {
+  "total": 2343,
+  "n": 1158,
+  "mw": 15.9,
+  "gwh": 20.6,
+  "co2": 16619,
+  "kb": 692
+ },
+ "astana/prigorodny": {
+  "total": 1074,
+  "n": 552,
+  "mw": 7.3,
+  "gwh": 9.4,
+  "co2": 7582,
+  "kb": 273
+ },
+ "astana/telmana": {
+  "total": 841,
+  "n": 447,
+  "mw": 6.5,
+  "gwh": 8.5,
+  "co2": 6812,
+  "kb": 226
+ },
+ "astana/michurino": {
+  "total": 565,
+  "n": 301,
+  "mw": 4.4,
+  "gwh": 5.8,
+  "co2": 4630,
+  "kb": 154
+ },
+ "almaty/north": {
+  "total": 7806,
+  "n": 4940,
+  "mw": 56.9,
+  "gwh": 93.5,
+  "co2": 75249,
+  "kb": 2006
+ },
+ "almaty/kalkaman": {
+  "total": 3523,
+  "n": 2406,
+  "mw": 31.6,
+  "gwh": 52,
+  "co2": 41825,
+  "kb": 900
+ },
+ "almaty/shanyrak": {
+  "total": 3259,
+  "n": 2275,
+  "mw": 24.4,
+  "gwh": 40,
+  "co2": 32237,
+  "kb": 812
+ },
+ "karaganda/sortirovka": {
+  "total": 2715,
+  "n": 1478,
+  "mw": 19.7,
+  "gwh": 27.4,
+  "co2": 22057,
+  "kb": 722
+ },
+ "shymkent/kaitpas": {
+  "total": 3871,
+  "n": 2853,
+  "mw": 44.5,
+  "gwh": 69,
+  "co2": 55574,
+  "kb": 999
+ },
+ "kostanay/narimanovka": {
+  "total": 2779,
+  "n": 1565,
+  "mw": 18.3,
+  "gwh": 22.7,
+  "co2": 18240,
+  "kb": 737
+ },
+ "ust-kamenogorsk/akhmirovo": {
+  "total": 2142,
+  "n": 1349,
+  "mw": 16.2,
+  "gwh": 22.9,
+  "co2": 18455,
+  "kb": 517
+ }
+}

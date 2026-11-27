@@ -1,0 +1,249 @@
+{
+ "app-3d": {
+  "src": "/img/hero-3d.webp",
+  "w": 870,
+  "h": 720,
+  "kind": "screenshot",
+  "alt": "3D-карта Күн-шатыр: панели на крыше частного дома в Астане",
+  "caption": "3D-карта, Астана"
+ },
+ "app-akimat": {
+  "src": "/img/akimat.webp",
+  "w": 725,
+  "h": 600,
+  "kind": "screenshot",
+  "alt": "Тепловая карта потенциала крыш частного сектора Астаны",
+  "caption": "экран акимата"
+ },
+ "hero-winter-house-16x9": {
+  "src": "/media/hero-winter-house-16x9-1280.webp",
+  "srcset": "/media/hero-winter-house-16x9-800.webp 800w, /media/hero-winter-house-16x9-1280.webp 1280w",
+  "avif": "/media/hero-winter-house-16x9-800.avif 800w, /media/hero-winter-house-16x9-1280.avif 1280w",
+  "w": 1280,
+  "h": 720,
+  "kind": "illustration",
+  "alt": "Зимний частный дом с солнечными панелями и чистым небом; у соседей дым из труб",
+  "credit": "Иллюстрация создана для проекта «Күн-шатыр» (сгенерирована ИИ)",
+  "caption": ""
+ },
+ "hero-winter-house-9x16": {
+  "src": "/media/hero-winter-house-9x16-720.webp",
+  "srcset": "/media/hero-winter-house-9x16-720.webp 720w",
+  "avif": "/media/hero-winter-house-9x16-720.avif 720w",
+  "w": 720,
+  "h": 1280,
+  "kind": "illustration",
+  "alt": "Та же сцена, вертикальная композиция",
+  "credit": "Иллюстрация создана для проекта «Күн-шатыр» (сгенерирована ИИ)",
+  "caption": ""
+ },
+ "step-find-house": {
+  "src": "/media/step-find-house-1152.webp",
+  "srcset": "/media/step-find-house-800.webp 800w, /media/step-find-house-1152.webp 1152w",
+  "avif": "/media/step-find-house-800.avif 800w, /media/step-find-house-1152.avif 1152w",
+  "w": 1152,
+  "h": 864,
+  "kind": "illustration",
+  "alt": "Зимняя улица частного сектора, дом отмечен солнечным кругом",
+  "credit": "Иллюстрация создана для проекта «Күн-шатыр» (сгенерирована ИИ)",
+  "caption": ""
+ },
+ "step-get-installer": {
+  "src": "/media/step-get-installer-1152.webp",
+  "srcset": "/media/step-get-installer-800.webp 800w, /media/step-get-installer-1152.webp 1152w",
+  "avif": "/media/step-get-installer-800.avif 800w, /media/step-get-installer-1152.avif 1152w",
+  "w": 1152,
+  "h": 864,
+  "kind": "illustration",
+  "alt": "Житель и монтажник с панелью у дома, рядом фургон",
+  "credit": "Иллюстрация создана для проекта «Күн-шатыр» (сгенерирована ИИ)",
+  "caption": ""
+ },
+ "step-place-panels": {
+  "src": "/media/step-place-panels-1152.webp",
+  "srcset": "/media/step-place-panels-800.webp 800w, /media/step-place-panels-1152.webp 1152w",
+  "avif": "/media/step-place-panels-800.avif 800w, /media/step-place-panels-1152.avif 1152w",
+  "w": 1152,
+  "h": 864,
+  "kind": "illustration",
+  "alt": "Крыша с рядом панелей и силуэтом человека, который их ставит",
+  "credit": "Иллюстрация создана для проекта «Күн-шатыр» (сгенерирована ИИ)",
+  "caption": ""
+ },
+ "empty-404": {
+  "src": "/media/empty-404-1152.webp",
+  "srcset": "/media/empty-404-800.webp 800w, /media/empty-404-1152.webp 1152w",
+  "avif": "/media/empty-404-800.avif 800w, /media/empty-404-1152.avif 1152w",
+  "w": 1152,
+  "h": 864,
+  "kind": "illustration",
+  "alt": "Пустой фундамент за забором, дерево, солнце в степи",
+  "credit": "Иллюстрация создана для проекта «Күн-шатыр» (сгенерирована ИИ)",
+  "caption": ""
+ },
+ "empty-no-houses": {
+  "src": "/media/empty-no-houses-1152.webp",
+  "srcset": "/media/empty-no-houses-800.webp 800w, /media/empty-no-houses-1152.webp 1152w",
+  "avif": "/media/empty-no-houses-800.avif 800w, /media/empty-no-houses-1152.avif 1152w",
+  "w": 1152,
+  "h": 864,
+  "kind": "illustration",
+  "alt": "Копия `empty-404.jpg` — тот же кадр, отдельное имя для вставки",
+  "credit": "Иллюстрация создана для проекта «Күн-шатыр» (сгенерирована ИИ)",
+  "caption": ""
+ },
+ "empty-no-leads": {
+  "src": "/media/empty-no-leads-1152.webp",
+  "srcset": "/media/empty-no-leads-800.webp 800w, /media/empty-no-leads-1152.webp 1152w",
+  "avif": "/media/empty-no-leads-800.avif 800w, /media/empty-no-leads-1152.avif 1152w",
+  "w": 1152,
+  "h": 864,
+  "kind": "illustration",
+  "alt": "Пустой стол, пустой лоток и зимнее окно",
+  "credit": "Иллюстрация создана для проекта «Күн-шатыр» (сгенерирована ИИ)",
+  "caption": ""
+ },
+ "role-akimat": {
+  "src": "/media/role-akimat-1152.webp",
+  "srcset": "/media/role-akimat-800.webp 800w, /media/role-akimat-1152.webp 1152w",
+  "avif": "/media/role-akimat-800.avif 800w, /media/role-akimat-1152.avif 1152w",
+  "w": 1152,
+  "h": 864,
+  "kind": "illustration",
+  "alt": "Сотрудник акимата спиной смотрит на карту района (без подписей)",
+  "credit": "Иллюстрация создана для проекта «Күн-шатыр» (сгенерирована ИИ)",
+  "caption": ""
+ },
+ "role-installer": {
+  "src": "/media/role-installer-1152.webp",
+  "srcset": "/media/role-installer-800.webp 800w, /media/role-installer-1152.webp 1152w",
+  "avif": "/media/role-installer-800.avif 800w, /media/role-installer-1152.avif 1152w",
+  "w": 1152,
+  "h": 864,
+  "kind": "illustration",
+  "alt": "Монтажник на крыше ставит панель",
+  "credit": "Иллюстрация создана для проекта «Күн-шатыр» (сгенерирована ИИ)",
+  "caption": ""
+ },
+ "role-resident": {
+  "src": "/media/role-resident-1152.webp",
+  "srcset": "/media/role-resident-800.webp 800w, /media/role-resident-1152.webp 1152w",
+  "avif": "/media/role-resident-800.avif 800w, /media/role-resident-1152.avif 1152w",
+  "w": 1152,
+  "h": 864,
+  "kind": "illustration",
+  "alt": "Житель спиной у окна смотрит на дом с панелями",
+  "credit": "Иллюстрация создана для проекта «Күн-шатыр» (сгенерирована ИИ)",
+  "caption": ""
+ },
+ "wind-turbine-yard": {
+  "src": "/media/wind-turbine-yard-1152.webp",
+  "srcset": "/media/wind-turbine-yard-800.webp 800w, /media/wind-turbine-yard-1152.webp 1152w",
+  "avif": "/media/wind-turbine-yard-800.avif 800w, /media/wind-turbine-yard-1152.avif 1152w",
+  "w": 1152,
+  "h": 864,
+  "kind": "illustration",
+  "alt": "Частный дом с панелями и небольшим бытовым ветряком во дворе",
+  "credit": "Иллюстрация создана для проекта «Күн-шатыр» (сгенерирована ИИ)",
+  "caption": ""
+ },
+ "photo-smog-almaty-jefimovs": {
+  "src": "/media/photo-smog-almaty-jefimovs-1600.webp",
+  "srcset": "/media/photo-smog-almaty-jefimovs-800.webp 800w, /media/photo-smog-almaty-jefimovs-1600.webp 1600w",
+  "avif": "/media/photo-smog-almaty-jefimovs-800.avif 800w, /media/photo-smog-almaty-jefimovs-1600.avif 1600w",
+  "w": 5184,
+  "h": 3456,
+  "kind": "photo",
+  "alt": "Зимний смог над Алматы, инверсия, горы над грядой дымки. Снято с Коктобе, 12 января 2014. Оригинал 5184×3456.",
+  "credit": "Igors Jefimovs, «Smog over Almaty», Wikimedia Commons, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)",
+  "caption": "Зимний смог над Алматы, вид с Коктобе, январь 2014"
+ },
+ "photo-smog-almaty-kalabaha": {
+  "src": "/media/photo-smog-almaty-kalabaha-1600.webp",
+  "srcset": "/media/photo-smog-almaty-kalabaha-800.webp 800w, /media/photo-smog-almaty-kalabaha-1600.webp 1600w",
+  "avif": "/media/photo-smog-almaty-kalabaha-800.avif 800w, /media/photo-smog-almaty-kalabaha-1600.avif 1600w",
+  "w": 4000,
+  "h": 3000,
+  "kind": "photo",
+  "alt": "Смог над Алматы, вид с гор (Кок-Жайляу), видна телебашня на Коктобе. 7 января 2013. Оригинал 4000×3000.",
+  "credit": "Kalabaha1969, «Смог над Алматы», Wikimedia Commons, [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/)",
+  "caption": ""
+ },
+ "photo-talgar-village-skakov": {
+  "src": "/media/photo-talgar-village-skakov-1600.webp",
+  "srcset": "/media/photo-talgar-village-skakov-800.webp 800w, /media/photo-talgar-village-skakov-1600.webp 1600w",
+  "avif": "/media/photo-talgar-village-skakov-800.avif 800w, /media/photo-talgar-village-skakov-1600.avif 1600w",
+  "w": 2688,
+  "h": 4032,
+  "kind": "photo",
+  "alt": "Частный сектор в Талгаре (Алматинская область): одноэтажные дома, дымок над посёлком, горы. Оригинал 2688×4032.",
+  "credit": "Photo by Aibek Skakov on Pexels, [Pexels License](https://www.pexels.com/license/)",
+  "caption": "Частный сектор, Талгар"
+ },
+ "photo-talgar-winter-street-skakov": {
+  "src": "/media/photo-talgar-winter-street-skakov-1600.webp",
+  "srcset": "/media/photo-talgar-winter-street-skakov-800.webp 800w, /media/photo-talgar-winter-street-skakov-1600.webp 1600w",
+  "avif": "/media/photo-talgar-winter-street-skakov-800.avif 800w, /media/photo-talgar-winter-street-skakov-1600.avif 1600w",
+  "w": 3025,
+  "h": 4538,
+  "kind": "photo",
+  "alt": "Зимняя улица частного сектора в Талгаре, чёрно-белая. Людей в кадре нет. Оригинал 3025×4538.",
+  "credit": "Photo by Aibek Skakov on Pexels, [Pexels License](https://www.pexels.com/license/)",
+  "caption": ""
+ },
+ "photo-panels-private-roof-pujanak": {
+  "src": "/media/photo-panels-private-roof-pujanak-1600.webp",
+  "srcset": "/media/photo-panels-private-roof-pujanak-800.webp 800w, /media/photo-panels-private-roof-pujanak-1600.webp 1600w",
+  "avif": "/media/photo-panels-private-roof-pujanak-800.avif 800w, /media/photo-panels-private-roof-pujanak-1600.avif 1600w",
+  "w": 2043,
+  "h": 1037,
+  "kind": "photo",
+  "alt": "Солнечные панели на скатной крыше частного дома. Апрель 2007. Оригинал 2043×1037.",
+  "credit": "Pujanak, «Solar panels on a roof», Wikimedia Commons, общественное достояние",
+  "caption": ""
+ },
+ "photo-install-rooftop-devries": {
+  "src": "/media/photo-install-rooftop-devries-1600.webp",
+  "srcset": "/media/photo-install-rooftop-devries-800.webp 800w, /media/photo-install-rooftop-devries-1600.webp 1600w",
+  "avif": "/media/photo-install-rooftop-devries-800.avif 800w, /media/photo-install-rooftop-devries-1600.avif 1600w",
+  "w": 5184,
+  "h": 3888,
+  "kind": "photo",
+  "alt": "Монтаж панелей на жилой крыше, специалист спиной, лицо не крупно. Оригинал 5184×3888.",
+  "credit": "Photo by Stefan de Vries on Pexels, [Pexels License](https://www.pexels.com/license/)",
+  "caption": ""
+ },
+ "photo-domestic-turbine-kellner": {
+  "src": "/media/photo-domestic-turbine-kellner-1600.webp",
+  "srcset": "/media/photo-domestic-turbine-kellner-800.webp 800w, /media/photo-domestic-turbine-kellner-1600.webp 1600w",
+  "avif": "/media/photo-domestic-turbine-kellner-800.avif 800w, /media/photo-domestic-turbine-kellner-1600.avif 1600w",
+  "w": 3264,
+  "h": 2448,
+  "kind": "photo",
+  "alt": "Бытовой ветряк Evance R9000 5 кВт близ Machynlleth, Уэльс. 12 марта 2013. Оригинал 3264×2448.",
+  "credit": "Tobi Kellner, «Evance R9000 5kW small domestic wind turbine», Wikimedia Commons, [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/)",
+  "caption": "Бытовой ветряк 5 кВт, Уэльс"
+ },
+ "photo-sunset-steppe-kasatkin": {
+  "src": "/media/photo-sunset-steppe-kasatkin-1600.webp",
+  "srcset": "/media/photo-sunset-steppe-kasatkin-800.webp 800w, /media/photo-sunset-steppe-kasatkin-1600.webp 1600w",
+  "avif": "/media/photo-sunset-steppe-kasatkin-800.avif 800w, /media/photo-sunset-steppe-kasatkin-1600.avif 1600w",
+  "w": 2048,
+  "h": 1360,
+  "kind": "photo",
+  "alt": "Закат над степью Южного Казахстана (Боралдай). 7 августа 2011. Оригинал 2048×1360.",
+  "credit": "Андрей Касаткин, «Sunset on the South Kazakhstani steppe», Wikimedia Commons, [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/)",
+  "caption": ""
+ },
+ "photo-astana-steppe-ken-nyetta": {
+  "src": "/media/photo-astana-steppe-ken-nyetta-1600.webp",
+  "srcset": "/media/photo-astana-steppe-ken-nyetta-800.webp 800w, /media/photo-astana-steppe-ken-nyetta-1600.webp 1600w",
+  "avif": "/media/photo-astana-steppe-ken-nyetta-800.avif 800w, /media/photo-astana-steppe-ken-nyetta-1600.avif 1600w",
+  "w": 4245,
+  "h": 1203,
+  "kind": "photo",
+  "alt": "Астана со окружающей степи, весна. 19 мая 2013. Широкий кадр 4245×1203.",
+  "credit": "Ken and Nyetta, «Springtime on the steppe that surrounds Astana», Wikimedia Commons, [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/)",
+  "caption": ""
+ }
+}
