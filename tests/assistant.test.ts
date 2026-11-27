@@ -19,7 +19,7 @@ const n0 = (x: number) => Math.round(x).toLocaleString('ru-RU');
 /** Мок SSE-ответа провайдера. */
 const sse = (chunks: any[], raw = false) => new Response(new ReadableStream({ start(c) { const e = new TextEncoder(); for (const ch of chunks) c.enqueue(e.encode(raw ? ch : `data: ${JSON.stringify(ch)}\n\n`)); c.close(); } }), { headers: { 'content-type': 'text/event-stream' } });
 
-describe('инструменты ассистента = формулы calc.ts', () => {
+describe('инструменты ассистента = формулы calc.ts + v5.3', () => {
   it('recalc_panels совпадает с solar()', () => {
     const r = runTool('recalc_panels', { panels: 12 }, ctx()); const s = solar(12, y0, a);
     expect(r.panels).toBe(12); expect(r.kwhYear).toBe(Math.round(s.kwhYear)); expect(r.savingsTgYear).toBe(Math.round(s.savingsYear)); expect(r.costIsEstimate).toBe(true);
@@ -44,12 +44,32 @@ describe('инструменты ассистента = формулы calc.ts',
     const r = runTool('get_assumption', { key: 'tariff' }, ctx()); expect(r.value).toBe(31.19); expect(r.url).toMatch(/astrec/);
     expect(runTool('get_assumption', { key: 'gas' }, ctx()).estimate).toBe(true);
     expect(systemPrompt(ctx())).toMatch(/не придумывай числа/); expect(systemPrompt(ctx({ lang: 'kk' }))).toMatch(/казахском/);
-    expect(TOOL_DEFS.map((t) => t.name)).toEqual(['recalc_panels', 'compare_heating', 'create_lead_draft', 'get_assumption']);
+    expect(TOOL_DEFS.map((t) => t.name)).toEqual([
+      'recalc_panels', 'compare_heating', 'create_lead_draft', 'get_assumption',
+      'eval_wind', 'calc_battery_25y', 'recommend_catalog', 'ui_action',
+    ]);
+  });
+  it('eval_wind, calc_battery_25y, recommend_catalog, ui_action работают детерминированно', () => {
+    const w = runTool('eval_wind', { ratedKw: 3, hubM: 18 }, ctx());
+    expect(w.kwhYear).toBeGreaterThan(200);
+    expect(w.disclaimer).toMatch(/НЕ CFD/);
+
+    const b = runTool('calc_battery_25y', { batteryKwh: 10 }, ctx());
+    expect(b.batteryKwh).toBe(10);
+    expect(b.lcoe25yTgPerKwh).toBeLessThan(a.tariff);
+    expect(b.estimate).toBe(true);
+
+    const cat = runTool('recommend_catalog', { wantBattery: true }, ctx());
+    expect(cat.kit.id).toBe('kit-hybrid-6k');
+    expect(cat.totalBundleTgEstimate).toBeGreaterThan(cat.kit.priceTg);
+
+    expect(runTool('ui_action', { target: 'wind' }, ctx())).toEqual({ ok: true, target: 'wind', panels: undefined });
+    expect(runTool('ui_action', { target: 'evil' }, ctx()).error).toBe('unknown-target');
   });
 });
 
 describe('офлайн-режим «без ИИ» (ru/kk)', () => {
-  it('распознаёт намерения', () => {
+  it('распознаёт намерения, включая ветер, АКБ/25 лет и каталог', () => {
     expect(detect('А если 20 панелей?')).toEqual({ intent: 'panels', args: { panels: 20 } });
     expect(detect('Сколько даст оптимум?').args).toEqual({ variant: 'opt' });
     expect(detect('какая будет экономия?').intent).toBe('panels');
@@ -59,6 +79,9 @@ describe('офлайн-режим «без ИИ» (ru/kk)', () => {
     expect(detect('Откуда тариф?')).toEqual({ intent: 'assumption', args: { key: 'tariff' } });
     expect(detect('откуда цена станции')).toEqual({ intent: 'assumption', args: { key: 'pricePerKw' } });
     expect(detect('Оформить заявку').intent).toBe('lead');
+    expect(detect('А ветряк 3 кВт на 20 м выгоден?')).toEqual({ intent: 'wind', args: { ratedKw: 3, hubM: 20 } });
+    expect(detect('АКБ и выгода за 25 лет').intent).toBe('battery25');
+    expect(detect('Подбери гибрид из каталога').intent).toBe('catalog');
     expect(detect('Көмір, газ әлде сорғы?').intent).toBe('heating');
     expect(detect('20 панель').args).toEqual({ panels: 20 });
     expect(detect('Өтінім беру').intent).toBe('lead');
@@ -68,6 +91,8 @@ describe('офлайн-режим «без ИИ» (ru/kk)', () => {
     const r = offlineReply('20 панелей', ctx()); const s = solar(20, y0, a);
     expect(r.tools[0].name).toBe('recalc_panels'); expect(r.text).toContain(n0(s.kwhYear)); expect(r.text).toContain('оценка');
     const k = offlineReply('20 панель', ctx({ lang: 'kk' })); expect(k.text).toContain('бағалау'); expect(k.text).toContain(n0(s.savingsYear));
+    const rw = offlineReply('а ветряк выгоден?', ctx()); expect(rw.tools[0].name).toBe('eval_wind'); expect(rw.text).toMatch(/НЕ CFD/);
+    const rc = offlineReply('подбери комплект из каталога', ctx()); expect(rc.tools[0].name).toBe('recommend_catalog'); expect(rc.text).toMatch(/оценка/);
     expect(offlineReply('оформить заявку', ctx({ house: null })).tools).toEqual([]);
     expect(offlineReply('привет', ctx()).text).toMatch(/без ИИ/);
   });
@@ -86,7 +111,7 @@ describe('провайдеры ИИ (мок fetch)', () => {
     await runChat(gemini('TEST-KEY', 'gemini-2.5-flash', f), { messages: [{ role: 'user', text: '12 панелей?' }], ctx: ctx() as any }, (e) => ev.push(e));
     expect(calls).toHaveLength(2);
     expect(calls[0].url).toContain(':streamGenerateContent?alt=sse'); expect(calls[0].url).not.toContain('TEST-KEY'); expect(calls[0].init.headers['x-goog-api-key']).toBe('TEST-KEY');
-    expect(calls[0].body.tools[0].functionDeclarations).toHaveLength(4); expect(calls[0].body.systemInstruction.parts[0].text).toMatch(/не придумывай/);
+    expect(calls[0].body.tools[0].functionDeclarations).toHaveLength(8); expect(calls[0].body.systemInstruction.parts[0].text).toMatch(/не придумывай/);
     expect(calls[1].body.contents.at(-1).parts[0].functionResponse.response.result.kwhYear).toBe(Math.round(solar(12, y0, a).kwhYear));
     expect(ev.find((e) => e.t === 'tool').result.panels).toBe(12);
     expect(ev.filter((e) => e.t === 'delta').map((e) => e.v).join('')).toBe('Станция готова.');

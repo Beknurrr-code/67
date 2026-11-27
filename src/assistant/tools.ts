@@ -1,7 +1,11 @@
 // Инструменты ассистента — чистые функции, общие для сервера (/api/v1/chat) и офлайн-режима в браузере.
-// Все цифры в ответах ассистента берутся только отсюда (формулы src/calc.ts + допущения с источниками).
+// Все цифры в ответах ассистента берутся только отсюда (формулы src/calc.ts, src/estimates.ts, src/wind/model.ts, src/shop/catalog.ts).
 import { solar, heatPump, variants, GJ_TO_KWH, type PvYield } from '../calc.js';
 import type { A } from '../config.js';
+import { batteryCalc, lifetime25y, ecoEquivalents } from '../estimates.js';
+import { TURBINES, aep, hubFactor, prevailing, siteCheck, verdict, SECTORS, type WindSummary } from '../wind/model.js';
+import windFb from '../wind/fallback.json' with { type: 'json' };
+import { recommendForHouse, CATALOG } from '../shop/catalog.js';
 
 export type Lang = 'ru' | 'kk';
 export interface SourceRef { key: string; label: string; value: number; unit: string; src: string; url?: string; estimate?: boolean }
@@ -29,10 +33,29 @@ export const TOOL_DEFS: ToolDef[] = [
     parameters: { type: 'object', properties: { note: { type: 'string', description: 'Пожелание пользователя к заявке (необязательно)' } } } },
   { name: 'get_assumption', description: 'Вернуть значение допущения и его источник (тариф, цена станции, цена угля, газа и т. д.).',
     parameters: { type: 'object', properties: { key: { type: 'string', description: 'tariff | buyback | pricePerKw | panelW | monthlyUse | gridCo2 | coalTons | coalPrice | hpCop | hpCost | gas' } }, required: ['key'] } },
+  { name: 'eval_wind', description: 'Оценить бытовой ветрогенератор (1, 3 или 5 кВт) на мачте заданной высоты для города/дома по часовым данным ERA5 и сравнить с солнечной станцией. Упрощённая модель, НЕ CFD.',
+    parameters: { type: 'object', properties: { ratedKw: { type: 'integer', enum: [1, 3, 5], description: 'Номинальная мощность турбины: 1, 3 или 5 кВт' }, hubM: { type: 'number', description: 'Высота мачты в метрах (6..30, по умолчанию 18)' } } } },
+  { name: 'calc_battery_25y', description: 'Посчитать домашний аккумулятор LiFePO₄ (резерв в часах при аварии сети, цена) и экономику солнечной станции за 25 лет (себестоимость 1 кВт·ч LCOE, чистая прибыль, эко-эквиваленты).',
+    parameters: { type: 'object', properties: { batteryKwh: { type: 'number', description: 'Ёмкость батареи LiFePO₄ в кВт·ч (5, 10, 15, 20)' } } } },
+  { name: 'recommend_catalog', description: 'Подобрать готовый комплект оборудования из встроенного магазина/каталога «Күн-шатыр» под крышу дома, бюджет и пожелания (сетевая СЭС, гибрид с АКБ, тепловой насос, утепление).',
+    parameters: { type: 'object', properties: { budgetTg: { type: 'number', description: 'Максимальный бюджет в тенге (необязательно)' }, wantBattery: { type: 'boolean', description: 'Нужен ли резервный аккумулятор LiFePO₄' } } } },
+  { name: 'ui_action', description: 'Выполнить действие на 3D-карте или открыть нужный экран приложения по просьбе пользователя (переключить скатную/плоскую крышу, выставить панели, открыть ветряк, 3D-редактор крыши, экран акимата, каталог или справку).',
+    parameters: { type: 'object', properties: { target: { type: 'string', enum: ['wind', 'editor', 'akimat', 'shop', 'help', 'roof_pitched', 'roof_flat'], description: 'Какой режим или настройку включить' }, panels: { type: 'integer', description: 'Установить число панелей на карте (необязательно)' } }, required: ['target'] } },
 ];
-export type ToolName = 'recalc_panels' | 'compare_heating' | 'create_lead_draft' | 'get_assumption';
+
+export type ToolName =
+  | 'recalc_panels'
+  | 'compare_heating'
+  | 'create_lead_draft'
+  | 'get_assumption'
+  | 'eval_wind'
+  | 'calc_battery_25y'
+  | 'recommend_catalog'
+  | 'ui_action';
 
 export interface LeadDraft { city: string; houseTitle: string; roofM2: number; panels: number; kwp: number; lat: number; lon: number; measures: string[]; note: string }
+
+const WIND_FB = (windFb as any).data as Record<string, WindSummary>;
 
 export function runTool(name: string, args: any, ctx: AsstCtx): any {
   args = args && typeof args === 'object' ? args : {};
@@ -76,6 +99,89 @@ export function runTool(name: string, args: any, ctx: AsstCtx): any {
     const s = ctx.sources.find((x) => x.key === key);
     return s ? { key, label: s.label, value: s.value, unit: s.unit, source: s.src, url: s.url, estimate: !!s.estimate } : { error: 'unknown-key', known: ctx.sources.map((x) => x.key).concat('gas') };
   }
+  if (name === 'eval_wind') {
+    const ws = WIND_FB[ctx.city] || WIND_FB.astana;
+    const kw = [1, 3, 5].includes(+args.ratedKw) ? +args.ratedKw : 3;
+    const hub = Number.isFinite(+args.hubM) ? Math.max(6, Math.min(30, Math.round(+args.hubM))) : 18;
+    const turb = TURBINES.find((t) => t.id === `t${kw}`) || TURBINES[1];
+    const prev = prevailing(ws);
+    // типовое окружение частного сектора (соседние дома 5–7 м в радиусе 150 м)
+    const site = siteCheck(0, 0, [{ x: 18, y: 12, h: 6.5, r: 6 }], prev, hub);
+    const w = aep(turb, ws, hub, site.siteK);
+    const tg = r0(w.kwh * a.tariff);
+    const payback = tg > 0 ? r1(turb.priceTg / tg) : null;
+    const verd = verdict(w.cf, payback ?? Infinity, site.ok);
+    const vHub = r1(ws.mean10 * hubFactor(hub) * site.siteK);
+    const sol = h ? solar(Math.max(1, Math.min(h.maxPanels, h.panels)), ctx.y, a) : null;
+    return {
+      city: ctx.cityName,
+      turbine: turb.name,
+      hubM: hub,
+      meanWind10m: r1(ws.mean10),
+      windAtHubMs: vHub,
+      prevailingDir: SECTORS[Math.round(prev / 22.5) % 16],
+      kwhYear: r0(w.kwh),
+      savingsTgYear: tg,
+      priceTgEstimate: turb.priceTg,
+      paybackYears: payback && payback < 120 ? payback : null,
+      capacityFactorPct: r1(w.cf * 100),
+      verdictTone: verd.tone,
+      verdictText: verd.text,
+      solarPaybackYearsForComparison: sol ? r1(sol.paybackYears) : null,
+      disclaimer: 'Оценка по реанализу Open-Meteo ERA5 и логарифмическому профилю застройки, НЕ CFD.',
+    };
+  }
+  if (name === 'calc_battery_25y') {
+    const panels = h ? Math.max(1, Math.min(h.maxPanels, h.panels)) : 9;
+    const s = solar(panels, ctx.y, a);
+    const cap = Number.isFinite(+args.batteryKwh) && +args.batteryKwh > 0 ? Math.min(40, +args.batteryKwh) : undefined;
+    const bat = batteryCalc(s, a, cap);
+    const l25 = lifetime25y(s, a);
+    const eq = ecoEquivalents(s.co2Tons, h?.hasCoal ? a.coalTons * a.insulSave : 0);
+    return {
+      panels: s.panels,
+      kwp: r1(s.kwp),
+      batteryKwh: bat.capKwh,
+      usableKwh: bat.usableKwh,
+      backupHoursAt600W: bat.backupHours,
+      batteryCostTgEstimate: bat.costTg,
+      combinedSolarPlusBatteryTg: bat.totalWithSolarTg,
+      combinedPaybackYears: Number.isFinite(bat.combinedPaybackYears) ? bat.combinedPaybackYears : null,
+      lcoe25yTgPerKwh: l25.lcoeTg,
+      gridTariffTgPerKwh: a.tariff,
+      totalKwh25y: l25.totalKwh25,
+      netProfit25yFlatTg: l25.netProfitFlatTg,
+      netProfit25yIndexed6PctTg: l25.netProfitIndexedTg,
+      ecoEquivalents: eq,
+      estimate: true,
+    };
+  }
+  if (name === 'recommend_catalog') {
+    const budget = Number.isFinite(+args.budgetTg) && +args.budgetTg > 0 ? +args.budgetTg : undefined;
+    const rec = recommendForHouse({
+      maxPanels: h?.maxPanels || 15,
+      panels: h?.panels || 9,
+      hasCoal: h?.hasCoal ?? true,
+      budgetTg: budget,
+      wantBattery: Boolean(args.wantBattery),
+    });
+    const totalTg = rec.kit.priceTg + rec.extras.reduce((s, x) => s + x.priceTg, 0);
+    return {
+      kit: { id: rec.kit.id, title: rec.kit.title, kw: rec.kit.kw, panelsCount: rec.kit.panelsCount, capKwh: rec.kit.capKwh, priceTg: rec.kit.priceTg },
+      extras: rec.extras.map((x) => ({ id: x.id, title: x.title, priceTg: x.priceTg })),
+      totalBundleTgEstimate: totalTg,
+      fitNote: rec.fitNote,
+      catalogCount: CATALOG.length,
+      estimate: true,
+    };
+  }
+  if (name === 'ui_action') {
+    const target = String(args.target || '');
+    const allowed = ['wind', 'editor', 'akimat', 'shop', 'help', 'roof_pitched', 'roof_flat'];
+    if (!allowed.includes(target)) return { error: 'unknown-target', allowed };
+    const panels = Number.isFinite(+args.panels) && +args.panels > 0 ? Math.round(+args.panels) : undefined;
+    return { ok: true, target, panels };
+  }
   return { error: 'unknown-tool' };
 }
 
@@ -83,11 +189,12 @@ export function systemPrompt(ctx: AsstCtx): string {
   const lang = ctx.lang === 'kk' ? 'казахском (если не уверен в термине — дай русский в скобках)' : 'русском';
   const h = ctx.house;
   return [
-    `Ты — ассистент сервиса «Күн-шатыр» (солнечная крыша и чистый дом, Казахстан). Отвечай на ${lang} языке, коротко (до 120 слов), по-человечески.`,
-    'ЖЁСТКОЕ ПРАВИЛО: не придумывай числа. Любые цифры (кВт, кВт·ч, ₸, годы, тонны) бери ТОЛЬКО из результатов инструментов или из контекста ниже. Если цифры нет — вызови инструмент или честно скажи, что не знаешь.',
-    'Помечай оценки словом «оценка» (цена станции, расход угля, COP, стоимость насоса). Цены — не обещание, точная только по смете.',
-    'Заявку монтажнику ты НЕ отправляешь: вызови create_lead_draft и попроси пользователя проверить черновик и нажать «Отправить» с согласием на обработку данных.',
+    `Ты — инженерный ИИ-помощник сервиса «Күн-шатыр» (солнечная крыша, ветер и чистый дом, Казахстан). Отвечай на ${lang} языке, коротко (до 130 слов), дружелюбно и по делу.`,
+    'ЖЁСТКОЕ ПРАВИЛО: не придумывай числа. Любые цифры (кВт, кВт·ч, ₸, годы, тонны, цены оборудования) бери ТОЛЬКО из результатов инструментов или из контекста ниже. Если цифры нет — вызови подходящий инструмент.',
+    'У тебя есть инструменты: recalc_panels (солнце), eval_wind (ветряк ERA5, не CFD), calc_battery_25y (аккумулятор LiFePO4, резерв, LCOE и выгода на 25 лет), recommend_catalog (подбор комплекта из нашего встроенного каталога), compare_heating (уголь/газ/тепловой насос), get_assumption (источники), create_lead_draft (черновик заявки), ui_action (переключить вид/экран на карте по просьбе пользователя).',
+    'Помечай оценки словом «оценка» (цены станций и каталога, расход угля, COP, ветряк — упрощённая модель, не CFD). Цены — рыночный ориентир, точная только по смете монтажника.',
+    'Заявку монтажнику ты НЕ отправляешь сам: вызови create_lead_draft и попроси пользователя проверить черновик и нажать «Отправить» с согласием на обработку данных.',
     'Не давай медицинских, юридических и финансовых гарантий. Не проси паспортные данные.',
-    `Город: ${ctx.cityName}. ` + (h ? `Выбран дом: ${h.title}; крыша в плане ${Math.round(h.roofM2)} м²; помещается до ${h.maxPanels} панелей; сейчас ${h.panels}; ${h.flat ? 'плоская' : 'скатная'} крыша; ${h.hasCoal ? 'топится углём' : 'не на угле'}; выработка — ${h.yieldSource}.` : 'Дом не выбран — предложи нажать на крышу на карте.'),
+    `Город: ${ctx.cityName}. ` + (h ? `Выбран дом: ${h.title}; крыша в плане ${Math.round(h.roofM2)} м²; помещается до ${h.maxPanels} панелей; сейчас ${h.panels}; ${h.flat ? 'плоская' : 'скатная'} крыша; ${h.hasCoal ? 'топится углём' : 'не на угле'}; выработка — ${h.yieldSource}.` : 'Дом не выбран — предложи нажать на крышу на карте или показать пример дома.'),
   ].join('\n');
 }

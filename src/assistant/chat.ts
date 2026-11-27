@@ -1,19 +1,29 @@
 // Чат-ассистент: панель сбоку карты и на странице отчёта. Стриминг из /api/v1/chat (SSE),
 // без ключа ИИ — офлайн-режим по правилам с честной пометкой «без ИИ».
 import type { AsstCtx, Lang, LeadDraft } from './tools';
-import { offlineReply, fmtRecalc, fmtHeating, fmtAssumption, leadText, type ToolEvent } from './offline';
+import { offlineReply, fmtRecalc, fmtHeating, fmtAssumption, fmtWind, fmtBattery25, fmtCatalog, leadText, type ToolEvent } from './offline';
+import { writeCart } from '../shop/catalog';
+import { updateShopBadge } from '../pages/shop';
 import { api, errText, ApiError } from '../api';
 import { ic, hydrateIcons, esc, toast } from '../ui';
 
 type Msg = { role: 'user' | 'assistant'; text: string; tools?: ToolEvent[]; mode?: 'ai' | 'rules' };
-export interface AsstOpts { getCtx: () => AsstCtx; houseId?: () => string | undefined; onRecalc?: (panels: number) => void }
+export interface AsstOpts {
+  getCtx: () => AsstCtx;
+  houseId?: () => string | undefined;
+  onRecalc?: (panels: number) => void;
+  onAction?: (act: { target: string; panels?: number }) => void;
+}
 
 const T = {
   title: { ru: 'Ассистент', kk: 'Көмекші' },
-  ph: { ru: 'Спросите про ваш дом…', kk: 'Үйіңіз туралы сұраңыз…' },
+  ph: { ru: 'Спросите про ваш дом, ветряк, АКБ или каталог…', kk: 'Үйіңіз, жел, АКБ немесе каталог туралы сұраңыз…' },
   rules: { ru: 'без ИИ: правила', kk: 'ЖИ-сіз: ережелер' },
-  hello: { ru: 'Здравствуйте! Я считаю только по формулам сервиса и PVGIS — чисел «от себя» не называю. Спросите про панели, отопление или заявку.', kk: 'Сәлеметсіз бе! Мен тек сервис формулалары мен PVGIS бойынша есептеймін — өз бетімше сан айтпаймын. Панель, жылу немесе өтінім туралы сұраңыз.' },
-  chips: { ru: ['Сколько даст оптимум?', '20 панелей', 'Уголь, газ или насос?', 'Откуда тариф?', 'Оформить заявку'], kk: ['Оңтайлы нұсқа қанша береді?', '20 панель', 'Көмір, газ әлде сорғы?', 'Тариф қайдан?', 'Өтінім беру'] },
+  hello: { ru: 'Здравствуйте! Я считаю только по формулам сервиса, PVGIS и ERA5 — чисел «от себя» не называю. Спросите про панели, ветряк, резерв АКБ на 25 лет, подбор из каталога или отопление.', kk: 'Сәлеметсіз бе! Мен тек сервис формулалары, PVGIS және ERA5 бойынша есептеймін — өз бетімше сан айтпаймын.' },
+  chips: {
+    ru: ['Сколько даст оптимум?', 'А ветряк выгоден?', 'АКБ и выгода за 25 лет', 'Подбери комплект из каталога', 'Уголь, газ или насос?', 'Оформить заявку'],
+    kk: ['Оңтайлы нұсқа қанша береді?', 'Жел генераторы тиімді ме?', 'АКБ және 25 жылдық пайда', 'Каталогтан жиынтық таңда', 'Көмір, газ әлде сорғы?', 'Өтінім беру'],
+  },
 } as const;
 
 let msgs: Msg[] = [];
@@ -64,6 +74,13 @@ const scrollLog = () => { const l = host?.querySelector('#asstLog'); if (l) l.sc
 const n0 = (x: number) => Math.round(x).toLocaleString('ru-RU');
 const fmtText = (s: string) => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/(https?:\/\/[^\s<)]+)/g, '<a href="$1" target="_blank" rel="noopener">источник</a>').replace(/\n/g, '<br>');
 
+function dispatchUiAction(r: any) {
+  if (!r?.ok || !r.target) return;
+  if (r.target === 'shop') { location.hash = '#/shop'; return; }
+  if (r.target === 'help') { location.hash = '#/help'; return; }
+  opts.onAction?.({ target: r.target, panels: r.panels });
+}
+
 function toolHtml(t: ToolEvent, i: number, mi: number): string {
   const r = t.result; if (!r || r.error) return '';
   if (t.name === 'recalc_panels') return `<div class="asst-card"><div class="k4">
@@ -71,6 +88,26 @@ function toolHtml(t: ToolEvent, i: number, mi: number): string {
       <div><span>₸/год</span><b>${n0(r.savingsTgYear)}</b></div><div><span>${lang === 'kk' ? 'өтелу' : 'окупаемость'}</span><b>${r.paybackYears ?? '—'}</b></div></div>
       <div class="xs muted">${r.panels} / ${r.maxPanels} · ${esc(r.basis)}</div>
       ${opts.onRecalc ? `<button class="btn sm" data-apply="${r.panels}">${ic('check')} ${lang === 'kk' ? 'Картада көрсету' : 'Показать на карте'}</button>` : ''}</div>`;
+  if (t.name === 'eval_wind') return `<div class="asst-card"><div class="k4">
+      <div><span>мачта</span><b>${r.hubM} м</b></div><div><span>кВт·ч/год</span><b>${n0(r.kwhYear)}</b></div>
+      <div><span>₸/год</span><b>${n0(r.savingsTgYear)}</b></div><div><span>КИУМ</span><b>${String(r.capacityFactorPct).replace('.', ',')}%</b></div></div>
+      <div class="xs muted">${esc(r.turbine)} · ветер ${String(r.windAtHubMs).replace('.', ',')} м/с · <span class="badge warn">оценка, не CFD</span></div>
+      ${opts.onAction ? `<button class="btn sm" data-uact="wind">${ic('wind')} Открыть ветряк на карте</button>` : ''}</div>`;
+  if (t.name === 'calc_battery_25y') return `<div class="asst-card"><div class="k4">
+      <div><span>LCOE 25л</span><b>${String(r.lcoe25yTgPerKwh).replace('.', ',')} ₸</b></div><div><span>выгода 25л</span><b>+${n0(r.netProfit25yFlatTg)}</b></div>
+      <div><span>АКБ</span><b>${r.batteryKwh} кВт·ч</b></div><div><span>резерв</span><b>${String(r.backupHoursAt600W).replace('.', ',')} ч</b></div></div>
+      <div class="xs muted">Доплата за LiFePO₄ + гибрид ≈ ${n0(r.batteryCostTgEstimate)} ₸ <span class="badge warn">оценка</span></div></div>`;
+  if (t.name === 'recommend_catalog') {
+    const ids = [r.kit.id, ...(r.extras || []).map((x: any) => x.id)].join(',');
+    return `<div class="asst-card">
+      <b class="small">${ic('shopping-bag')} ${esc(r.kit.title)}</b>
+      <div class="xs muted">${(r.extras || []).map((x: any) => `+ ${esc(x.title)}`).join(' · ')}</div>
+      <div class="xs" style="margin-top:4px">Итого смета: <b>${n0(r.totalBundleTgEstimate)} ₸</b> <span class="badge warn">оценка</span></div>
+      <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap">
+        <button class="btn sm pri" data-putcart="${esc(ids)}">${ic('shopping-bag')} В смету и открыть каталог</button>
+      </div></div>`;
+  }
+  if (t.name === 'ui_action') return `<div class="asst-card xs">${ic('check')} Выполнено действие: <b>${esc(r.target)}</b></div>`;
   if (t.name === 'compare_heating') {
     const row = (name: string, x: any, extra = '') => `<tr><td>${name}</td><td><b>${n0(x.costTgYear)}</b></td><td>${String(x.co2TonsYear).replace('.', ',')}</td><td>${x.smoke ? '<span class="bad">да</span>' : '<span class="good">нет</span>'}</td></tr>${extra}`;
     return `<div class="asst-card"><table class="cmp"><thead><tr><th></th><th>₸/год</th><th>т CO₂</th><th>${lang === 'kk' ? 'түтін' : 'дым'}</th></tr></thead><tbody>
@@ -113,7 +150,10 @@ async function send(text: string) {
       else if (r.ok && r.body) { out.mode = 'ai'; await readStream(r, out); ok = !!(out.text || out.tools!.length); }
     } catch { /* сеть/сервер — офлайн */ }
   }
-  if (!ok) { const rep = offlineReply(text, ctx); out.text = rep.text; out.tools = rep.tools; out.mode = 'rules'; }
+  if (!ok) {
+    const rep = offlineReply(text, ctx); out.text = rep.text; out.tools = rep.tools; out.mode = 'rules';
+    for (const t of rep.tools) if (t.name === 'ui_action') dispatchUiAction(t.result);
+  }
   busy = false; render();
 }
 async function readStream(r: Response, out: Msg) {
@@ -126,12 +166,28 @@ async function readStream(r: Response, out: Msg) {
       const line = chunk.split('\n').find((l) => l.startsWith('data:')); if (!line) continue;
       let e: any; try { e = JSON.parse(line.slice(5)); } catch { continue; }
       if (e.t === 'delta') { out.text += e.v; const last = host?.querySelector('#asstLog .msg:last-child .bubble'); if (last && !last.classList.contains('typing')) last.innerHTML = fmtText(out.text); else render(); scrollLog(); }
-      else if (e.t === 'tool') { out.tools!.push({ name: e.name, args: e.args, result: e.result }); render(); }
+      else if (e.t === 'tool') {
+        out.tools!.push({ name: e.name, args: e.args, result: e.result });
+        if (e.name === 'ui_action') dispatchUiAction(e.result);
+        render();
+      }
       else if (e.t === 'error') { if (!out.text && !out.tools!.length) throw new Error(e.msg); }
     }
   }
-  // Модель вызвала инструмент, но не написала текст — подставляем текст из результата (без новых чисел).
-  if (!out.text && out.tools!.length) out.text = out.tools!.map((t) => t.name === 'recalc_panels' ? fmtRecalc(t.result, lang) : t.name === 'compare_heating' ? fmtHeating(t.result, lang) : t.name === 'get_assumption' ? fmtAssumption(t.result, lang) : leadText(lang)).join('\n');
+  if (!out.text && out.tools!.length) {
+    out.text = out.tools!
+      .map((t) =>
+        t.name === 'recalc_panels' ? fmtRecalc(t.result, lang)
+        : t.name === 'compare_heating' ? fmtHeating(t.result, lang)
+        : t.name === 'eval_wind' ? fmtWind(t.result, lang)
+        : t.name === 'calc_battery_25y' ? fmtBattery25(t.result, lang)
+        : t.name === 'recommend_catalog' ? fmtCatalog(t.result, lang)
+        : t.name === 'get_assumption' ? fmtAssumption(t.result, lang)
+        : t.name === 'ui_action' ? 'Готово, переключил экран.'
+        : leadText(lang),
+      )
+      .join('\n');
+  }
 }
 
 function onClick(e: Event) {
@@ -140,6 +196,15 @@ function onClick(e: Event) {
   if (el.dataset.alang) { lang = el.dataset.alang as Lang; return render(); }
   if (el.dataset.ask) return void send(el.dataset.ask);
   if (el.dataset.apply) { opts.onRecalc?.(Number(el.dataset.apply)); toast(lang === 'kk' ? 'Картада жаңартылды' : 'Обновлено на карте'); return; }
+  if (el.dataset.uact) { opts.onAction?.({ target: el.dataset.uact }); return; }
+  if (el.dataset.putcart) {
+    const ids = el.dataset.putcart.split(',').filter(Boolean);
+    writeCart(ids.map((id) => ({ id, qty: 1 })));
+    updateShopBadge();
+    toast('Комплект добавлен в смету');
+    location.hash = '#/shop';
+    return;
+  }
   if (el.dataset.dismiss) { const [mi, ti] = el.dataset.dismiss.split(':').map(Number); msgs[mi].tools!.splice(ti, 1); return render(); }
 }
 async function onSubmit(e: Event) {

@@ -14,6 +14,25 @@ export function detect(text: string): { intent: string; args: any } {
   const num = s.match(/(\d{1,4})\s*(панел|панель|модул|шт)/);
   const why = /откуда|источник|почему так|на чем основ|дереккөз|қайдан|неге/.test(s);
   if (/заявк|монтажник|оформ|установщик|позвон|өтінім|орнатушы|шебер/.test(s)) return { intent: 'lead', args: {} };
+  if (/ветряк|ветер|ветроген|турбин|мачт|жел/.test(s)) {
+    const kw = s.match(/\b([135])\s*квт/);
+    const hm = s.match(/(\d{1,2})\s*м([^а-я]|$)/);
+    return { intent: 'wind', args: { ...(kw ? { ratedKw: Number(kw[1]) } : {}), ...(hm ? { hubM: Number(hm[1]) } : {}) } };
+  }
+  if (/аккум|батаре|акб|lifepo|резерв|блэкаут|25\s*лет|lcoe|себестоим/.test(s)) {
+    const cap = s.match(/(\d{1,2})\s*квт/);
+    return { intent: 'battery25', args: cap ? { batteryKwh: Number(cap[1]) } : {} };
+  }
+  if (/каталог|магазин|маркет|комплект|оборудован|инвертор|longi|jinko|deye|huawei/.test(s)) {
+    return { intent: 'catalog', args: { wantBattery: /гибрид|акб|аккум|батаре|резерв/.test(s) } };
+  }
+  if (/открой|включи|переключи|покажи экран/.test(s)) {
+    if (/редактор|моя крыша/.test(s)) return { intent: 'action', args: { target: 'editor' } };
+    if (/акимат/.test(s)) return { intent: 'action', args: { target: 'akimat' } };
+    if (/справк|формул|методик/.test(s)) return { intent: 'action', args: { target: 'help' } };
+    if (/скатн/.test(s)) return { intent: 'action', args: { target: 'roof_pitched' } };
+    if (/плоск/.test(s)) return { intent: 'action', args: { target: 'roof_flat' } };
+  }
   if (why || /^(какой|какая|каков)\s+(тариф|цена)/.test(s)) {
     const key = /газ/.test(s) ? 'gas' : /выкуп|продат|сату/.test(s) ? 'buyback' : /станц|под ключ|за квт|кВт/i.test(s) ? 'pricePerKw' : /угл|уголь|көмір/.test(s) && /цен|стоим|баға/.test(s) ? 'coalPrice' : /угл|уголь|көмір/.test(s) ? 'coalTons' : /насос|сорғы/.test(s) ? (/cop|коп/.test(s) ? 'hpCop' : 'hpCost') : /потреб|тұтын/.test(s) ? 'monthlyUse' : /co2|со2|выброс|шығарынд/.test(s) ? 'gridCo2' : /панел|панель/.test(s) ? 'panelW' : 'tariff';
     return { intent: 'assumption', args: { key } };
@@ -50,6 +69,22 @@ export function fmtAssumption(r: any, lang: Lang): string {
   if (r.error) return L(lang, 'Такого допущения нет. Все допущения с источниками — во вкладке «Допущения».', 'Мұндай болжам жоқ. Барлық болжамдар дереккөздерімен — «Болжамдар» қойындысында.');
   return `${r.label}: ${String(r.value).replace('.', ',')} ${r.unit}${r.estimate ? L(lang, ' (оценка)', ' (бағалау)') : ''}. ${L(lang, 'Источник', 'Дереккөз')}: ${r.source}`;
 }
+export function fmtWind(r: any, lang: Lang): string {
+  return L(lang,
+    `Турбина ${r.turbine} на мачте ${r.hubM} м (${r.city}): средний ветер на высоте мачты ≈ ${String(r.windAtHubMs).replace('.', ',')} м/с (${r.prevailingDir}), выработка ≈ ${n0(r.kwhYear)} кВт·ч/год (≈${n0(r.savingsTgYear)} ₸/год), цена под ключ ≈ ${n0(r.priceTgEstimate)} ₸ (оценка). ${r.verdictText} (${r.disclaimer})`,
+    `Турбина ${r.turbine}, діңгек ${r.hubM} м (${r.city}): өндіріс ≈ ${n0(r.kwhYear)} кВт·сағ/жыл (≈${n0(r.savingsTgYear)} ₸/жыл), бағасы ≈ ${n0(r.priceTgEstimate)} ₸ (бағалау). Бұл CFD емес, алдын ала бағалау.`);
+}
+export function fmtBattery25(r: any, lang: Lang): string {
+  return L(lang,
+    `За 25 лет станция ${String(r.kwp).replace('.', ',')} кВт выработает ≈ ${n0(r.totalKwh25y)} кВт·ч: себестоимость своего кВт·ч (LCOE) ≈ ${String(r.lcoe25yTgPerKwh).replace('.', ',')} ₸ против тарифа ${String(r.gridTariffTgPerKwh).replace('.', ',')} ₸/кВт·ч, чистая выгода без роста тарифа ≈ +${n0(r.netProfit25yFlatTg)} ₸ (с ростом 6%/год ≈ +${n0(r.netProfit25yIndexed6PctTg)} ₸, оценка). Аккумулятор LiFePO₄ ${r.batteryKwh} кВт·ч даст ≈ ${String(r.backupHoursAt600W).replace('.', ',')} ч резерва для котла и света (доплата ≈ ${n0(r.batteryCostTgEstimate)} ₸, оценка).`,
+    `25 жылда станция ≈ ${n0(r.totalKwh25y)} кВт·сағ береді, өзіндік құны (LCOE) ≈ ${String(r.lcoe25yTgPerKwh).replace('.', ',')} ₸/кВт·сағ (бағалау). LiFePO₄ ${r.batteryKwh} кВт·сағ батареясы ≈ ${String(r.backupHoursAt600W).replace('.', ',')} сағат резерв береді.`);
+}
+export function fmtCatalog(r: any, lang: Lang): string {
+  const ex = r.extras?.length ? ` + ${r.extras.map((x: any) => `${x.title} (${n0(x.priceTg)} ₸)`).join(', ')}` : '';
+  return L(lang,
+    `Подобрал комплект из нашего каталога: «${r.kit.title}» (${n0(r.kit.priceTg)} ₸)${ex}. Итого ориентир ≈ ${n0(r.totalBundleTgEstimate)} ₸ (оценка). ${r.fitNote}.`,
+    `Каталогтан таңдалған жиынтық: «${r.kit.title}» (${n0(r.kit.priceTg)} ₸)${ex}. Жиыны ≈ ${n0(r.totalBundleTgEstimate)} ₸ (бағалау).`);
+}
 const noHouse = (lang: Lang) => L(lang, 'Сначала выберите дом: нажмите на крышу на карте или «Показать пример дома».', 'Алдымен үйді таңдаңыз: картадағы шатырды басыңыз немесе «Үй мысалын көрсету».');
 export const leadText = (lang: Lang) => L(lang, 'Подготовил черновик заявки — проверьте, впишите контакты и отметьте согласие. Пока вы не нажмёте «Отправить», ничего не уйдёт.', 'Өтінім жобасы дайын — тексеріп, байланыс деректерін жазып, келісімді белгілеңіз. «Жіберу» баспайынша, ештеңе жіберілмейді.');
 
@@ -58,10 +93,14 @@ export function offlineReply(text: string, ctx: AsstCtx): Reply {
   const call = (name: string, a: any): ToolEvent => ({ name, args: a, result: runTool(name, a, ctx) });
   if (intent === 'panels') { const t = call('recalc_panels', args); return { text: fmtRecalc(t.result, lang), tools: t.result.error ? [] : [t] }; }
   if (intent === 'heating') { const t = call('compare_heating', args); return { text: fmtHeating(t.result, lang), tools: [t] }; }
+  if (intent === 'wind') { const t = call('eval_wind', args); return { text: fmtWind(t.result, lang), tools: [t] }; }
+  if (intent === 'battery25') { const t = call('calc_battery_25y', args); return { text: fmtBattery25(t.result, lang), tools: [t] }; }
+  if (intent === 'catalog') { const t = call('recommend_catalog', args); return { text: fmtCatalog(t.result, lang), tools: [t] }; }
+  if (intent === 'action') { const t = call('ui_action', args); return { text: L(lang, 'Переключил экран по вашему запросу.', 'Экран ауыстырылды.'), tools: [t] }; }
   if (intent === 'lead') { const t = call('create_lead_draft', {}); return t.result.error ? { text: noHouse(lang), tools: [] } : { text: leadText(lang), tools: [t] }; }
   if (intent === 'assumption') { const t = call('get_assumption', args); return { text: fmtAssumption(t.result, lang), tools: [t] }; }
   if (intent === 'netmeter') return { text: L(lang, `${NET_METERING_FACT.text}. Источник: ${NET_METERING_FACT.url}. Цена выкупа излишков в расчёте = средний тариф (оценка).`, `Жеке тұлғаларға панельге субсидия жоқ; нетто-тұтынушы 200 кВт-қа дейін орнатып, артық электрді желіге сата алады. Дереккөз: ${NET_METERING_FACT.url}. Есепте артығын сатып алу бағасы = орташа тариф (бағалау).`), tools: [] };
   if (intent === 'winter') return { text: L(lang, 'Зимой выработка в разы ниже — это уже учтено: PVGIS считает по месяцам (график «по месяцам» на вкладке дома). Со скатных панелей снег обычно сходит сам, на плоских крышах иногда нужно чистить.', 'Қыста өндіріс әлдеқайда аз — бұл есепке алынған: PVGIS ай сайын есептейді (үй қойындысындағы «айлар бойынша» график). Еңісті панельдерден қар әдетте өзі түседі, жалпақ шатырда кейде тазалау керек.'), tools: [] };
   if (intent === 'pvgis') return { text: L(lang, 'PVGIS — бесплатный сервис Еврокомиссии (JRC): спутниковые данные о солнце для вашей точки, потери системы 14%. Выработку берём оттуда, а не придумываем; если сервис недоступен — заранее посчитанная таблица PVGIS.', 'PVGIS — Еуропалық комиссияның (JRC) тегін сервисі: сіздің нүктеңіз үшін күн туралы спутниктік деректер, жүйе шығыны 14%. Өндірісті сол жерден аламыз; сервис қолжетімсіз болса — алдын ала есептелген PVGIS кестесі.'), tools: [] };
-  return { text: L(lang, 'Я работаю без ИИ (по правилам) и умею: пересчитать станцию («20 панелей», «оптимум»), сравнить уголь, газ и тепловой насос, показать источник допущения («откуда тариф?») и подготовить заявку монтажнику.', 'Мен ЖИ-сіз (ережелер бойынша) жұмыс істеймін: станцияны қайта есептеймін («20 панель», «оңтайлы»), көмір, газ және жылу сорғысын салыстырамын, болжам дереккөзін көрсетемін («тариф қайдан?») және монтажшыға өтінім дайындаймын.'), tools: [] };
+  return { text: L(lang, 'Я работаю без ИИ (по правилам) и умею: пересчитать станцию («20 панелей», «оптимум»), оценить ветряк («а ветряк?»), посчитать АКБ и выгоду за 25 лет, подобрать комплект из каталога, сравнить уголь, газ и насос, показать источники и подготовить заявку.', 'Мен ЖИ-сіз (ережелер бойынша) жұмыс істеймін: станцияны, жел генераторын, АКБ мен 25 жылдық пайданы есептеймін, каталогтан жиынтық таңдаймын және монтажшыға өтінім дайындаймын.'), tools: [] };
 }
