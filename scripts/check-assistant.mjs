@@ -1,7 +1,7 @@
 // Проверка ассистента в браузере: офлайн-режим (без ключа) и стриминг (ответ сервера подменён в тесте).
-import { chromium } from '@playwright/test';
-const BASE = process.env.BASE || 'http://localhost:4173'; const OUT = process.env.OUT || '/workspace/kun-shatyr-shots/v4';
-const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+import { launchBrowser, outDir } from './_browser.mjs';
+const BASE = process.env.BASE || 'http://localhost:4173'; const OUT = outDir('shots-v5');
+const b = await launchBrowser();
 const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); console.log('✓', m); };
 async function page(w = 1440, h = 900) {
   const ctx = await b.newContext({ viewport: { width: w, height: h } }); await ctx.addInitScript(() => localStorage.setItem('ks-onb', '1'));

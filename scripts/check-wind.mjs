@@ -1,7 +1,7 @@
 // v5.2: браузерная проверка экрана «Ветер»: открыть из карточки, вердикт, роза/график, зоны тени, частицы, ветряк, перестановка мачты кликом, высота мачты.
-import { chromium } from '@playwright/test';
-const BASE = process.env.BASE || 'http://localhost:4173'; const OUT = process.env.OUT || '/workspace/kun-shatyr-shots/v5';
-const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+import { launchBrowser, outDir } from './_browser.mjs';
+const BASE = process.env.BASE || 'http://localhost:4173'; const OUT = outDir('shots-v5');
+const b = await launchBrowser();
 let fails = 0; const ok = (c, m) => { console.log(c ? '✓' : '✗', m); if (!c) fails++; }; const errs = [];
 for (const [w, h, tag, th] of [[1440, 900, 'd', 'light'], [390, 844, 'm', 'dark']]) {
   const ctx = await b.newContext({ viewport: { width: w, height: h }, isMobile: tag === 'm', hasTouch: tag === 'm' });

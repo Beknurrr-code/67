@@ -21,7 +21,8 @@
     "check:coverage": "node scripts/check-coverage.mjs",
     "check:newuser": "node scripts/check-newuser.mjs",
     "check:editor": "node scripts/check-editor.mjs",
-    "check:wind": "node scripts/check-wind.mjs"
+    "check:wind": "node scripts/check-wind.mjs",
+    "check:v53": "node scripts/check-v53.mjs"
   },
   "keywords": [],
   "author": "",

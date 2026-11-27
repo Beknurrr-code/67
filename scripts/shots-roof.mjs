@@ -1,7 +1,7 @@
 // v5.2 D: скрин скатной крыши на карте (гладкие скаты + панели) — светлая и тёмная тема
-import { chromium } from '@playwright/test';
-const BASE = process.env.BASE || 'http://localhost:4173'; const OUT = process.env.OUT || '/workspace/kun-shatyr-shots/v5';
-const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+import { launchBrowser, outDir } from './_browser.mjs';
+const BASE = process.env.BASE || 'http://localhost:4173'; const OUT = outDir('shots-v5');
+const b = await launchBrowser();
 const errs = [];
 for (const th of ['light', 'dark']) {
   const ctx = await b.newContext({ viewport: { width: 1440, height: 900 } });

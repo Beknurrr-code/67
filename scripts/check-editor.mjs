@@ -1,7 +1,7 @@
 // v5: браузерная проверка редактора «Моя крыша»: открыть, добавить кликом, перетащить, повернуть, удалить, границы, «Разместить через ИИ», вид с крыши, сохранение.
-import { chromium } from '@playwright/test';
-const BASE = process.env.BASE || 'http://localhost:4173'; const OUT = process.env.OUT || '/workspace/kun-shatyr-shots/v5';
-const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+import { launchBrowser, outDir } from './_browser.mjs';
+const BASE = process.env.BASE || 'http://localhost:4173'; const OUT = outDir('shots-v5');
+const b = await launchBrowser();
 let fails = 0; const ok = (c, m) => { console.log(c ? '✓' : '✗', m); if (!c) fails++; };
 const errs = [];
 for (const [w, h, tag] of (process.env.ONLY === 'd' ? [[1440, 900, 'd']] : [[1440, 900, 'd'], [390, 844, 'm']])) {

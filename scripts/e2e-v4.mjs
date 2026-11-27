@@ -1,10 +1,10 @@
 // E2E v4: регистрация жителя → сохранение дома → заявка → вход монтажника → смена статуса → житель видит статус.
 // Нужен `npm run preview` (порт 4173) с локальной БД (по умолчанию data/kun-shatyr.db, демо-аккаунты из seed).
-import { chromium } from '@playwright/test';
+import { launchBrowser, outDir } from './_browser.mjs';
 const BASE = process.env.BASE || 'http://localhost:4173';
-const OUT = process.env.OUT || '/workspace/kun-shatyr-shots/v4';
+const OUT = outDir('shots-v5');
 const INSTALLER = { email: 'installer@demo.kz', password: process.env.DEMO_INSTALLER_PASSWORD || 'demo-installer-2026' };
-const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+const b = await launchBrowser();
 const errors = []; const ok = (c, m) => { if (!c) throw new Error('E2E FAIL: ' + m); console.log('✓', m); };
 const ctx = await b.newContext({ viewport: { width: 1440, height: 900 } });
 await ctx.addInitScript(() => localStorage.setItem('ks-onb', '1'));

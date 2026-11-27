@@ -1,8 +1,8 @@
 // v4.1: проход «как новый пользователь» (чистый браузер): лендинг → карта → подсказка → клик по дому → карточка → «Подробнее» →
 // заявка → помощник → «Ещё» (все слои) → акимат → монтажник → 2D/3D → тема/язык → телефон. Собирает ошибки, предупреждения, 4xx/5xx и время шагов.
-import { chromium } from '@playwright/test';
+import { launchBrowser, outDir } from './_browser.mjs';
 const BASE = process.env.BASE || 'http://localhost:4173';
-const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+const b = await launchBrowser();
 const issues = []; const times = []; let fails = 0;
 const ok = (c, m) => { console.log(c ? '✓' : '✗', m); if (!c) fails++; };
 const page = async (w, h) => {

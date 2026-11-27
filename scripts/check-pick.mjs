@@ -1,8 +1,8 @@
 // v4.1: клик по зданию выбирает именно его. Для каждого вида карты (город, 2D/3D) берём видимые здания,
 // кликаем мышью в центр их КРЫШИ на экране и сверяем: выбранный контур содержит центр этого здания.
 // Эталон «что видно под курсором» — сортировка MapLibre по глубине (queryRenderedFeatures[0]).
-import { chromium } from '@playwright/test';
-const BASE = process.env.BASE || 'http://localhost:4173', OUT = process.env.OUT || '/workspace/kun-shatyr-shots/v4.1';
+import { launchBrowser, outDir } from './_browser.mjs';
+const BASE = process.env.BASE || 'http://localhost:4173', OUT = outDir('shots-v5');
 const PER = Number(process.env.PER || 6);
 const VIEWS0 = [
   { name: 'Астана, Кенесары 3D', city: 'astana', c: [71.4425, 51.1745], z: 18.2, p: 60, b: -25 },
@@ -13,7 +13,7 @@ const VIEWS0 = [
   { name: 'Шымкент, Кайтпас 3D', city: 'shymkent', c: null, z: 18.3, p: 55, b: -40 },
 ];
 const VIEWS = process.env.V ? VIEWS0.filter((_, i) => String(i) === process.env.V) : VIEWS0;
-const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+const b = await launchBrowser();
 const ctx = await b.newContext({ viewport: { width: 1440, height: 900 } }); await ctx.addInitScript(() => localStorage.setItem('ks-onb', '1'));
 const p = await ctx.newPage(); const errs = []; p.on('pageerror', (e) => errs.push(e.message));
 await p.goto(BASE + '/#/map'); await p.waitForFunction(() => window.__ready === true, null, { timeout: 60000 }); await p.waitForTimeout(1500);

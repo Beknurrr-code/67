@@ -1,7 +1,7 @@
 // Проверка v4-районов в браузере: карточки на лендинге → карта района → дом → экран акимата; авто-подгрузка района.
-import { chromium } from '@playwright/test';
-const BASE = process.env.BASE || 'http://localhost:4173', OUT = process.env.OUT || '/workspace/kun-shatyr-shots/v4';
-const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+import { launchBrowser, outDir } from './_browser.mjs';
+const BASE = process.env.BASE || 'http://localhost:4173', OUT = outDir('shots-v5');
+const b = await launchBrowser();
 const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); console.log('✓', m); };
 const ctx = await b.newContext({ viewport: { width: 1440, height: 900 } }); await ctx.addInitScript(() => localStorage.setItem('ks-onb', '1'));
 const p = await ctx.newPage(); const errs = []; p.on('pageerror', (e) => errs.push(e.message));
