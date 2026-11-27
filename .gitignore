@@ -1,8 +1,33 @@
-node_modules
-dist
+# секреты и локальные настройки
+.env
 .env*
 !.env.example
+
+# локальные БД проекта
 /data/
 *.db
+
+# Node
+node_modules/
+dist/
+build/
+.next/
+npm-debug.log*
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Мобильная разработка
+.dart_tool/
+.gradle/
+Pods/
+
+# IDE и система
+.idea/
+.vscode/
 .DS_Store
-.vercel
+Thumbs.db
