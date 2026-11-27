@@ -4,17 +4,19 @@ import './style.css';
 import './design.css';
 import { shanyrak } from './brand';
 import { app, t, setLang, setTheme } from './app';
-import { ic, hydrateIcons } from './ui';
+import { ic, hydrateIcons, toast } from './ui';
 import { landing, landingMount } from './pages/landing';
 import { cabinet, cabinetEvents, cabinetMount } from './pages/cabinet';
+import { shopPage, shopEvents, shopMount, updateShopBadge } from './pages/shop';
+import { helpPage } from './pages/help';
+import { report, reportEvents, notFound } from './pages/report';
+import type { Lang } from './i18n';
+
 // карта (MapLibre ≈1 МБ) грузится лениво — лендинг открывается быстрее
 let mapMod: typeof import('./mapapp') | null = null;
 const loadMap = async () => (mapMod ??= await import('./mapapp'));
 const hideMap = () => mapMod?.hideMap();
 const applyTheme = () => mapMod?.applyTheme();
-import { report, reportEvents, notFound } from './pages/report';
-import { toast } from './ui';
-import type { Lang } from './i18n';
 
 document.documentElement.dataset.theme = app.theme;
 document.querySelector('#app')!.innerHTML = `
@@ -32,7 +34,13 @@ document.querySelector('#app')!.innerHTML = `
 <div class="mapwrap" id="mapwrap" hidden></div>
 <nav class="bottomnav" id="bottomnav"></nav>`;
 
-const NAV: [string, string, () => string][] = [['#/', 'house', () => t('navHome')], ['#/map', 'map', () => t('navMap')], ['#/cabinet', 'layout-dashboard', () => t('navCabinet')], ['#/about', 'info', () => t('navAbout')]];
+const NAV: [string, string, () => string][] = [
+  ['#/', 'house', () => t('navHome')],
+  ['#/map', 'map', () => t('navMap')],
+  ['#/shop', 'shopping-bag', () => t('navShop')],
+  ['#/cabinet', 'layout-dashboard', () => t('navCabinet')],
+  ['#/help', 'book-open', () => t('navHelp')],
+];
 
 function parse() {
   const h = location.hash || '#/';
@@ -50,11 +58,18 @@ function chrome(path: string) {
   document.querySelector('#theme')!.innerHTML = ic(app.theme === 'dark' ? 'sun' : 'moon');
   const cta = document.querySelector('#navCta') as HTMLElement; cta.hidden = path === '#/map'; cta.querySelector('span')!.textContent = t('cta');
   const kw = document.querySelector('#kkwarn') as HTMLElement; kw.hidden = app.lang !== 'kk'; kw.textContent = t('kkWarn');
+  updateShopBadge();
 }
 
 function route() {
   document.querySelector('body > #asst')?.remove();
   const { path, q } = parse();
+  if (path.startsWith('#h-')) {
+    const target = document.querySelector(path);
+    if (target) { target.scrollIntoView({ behavior: 'smooth' }); return; }
+    location.hash = '#/help';
+    return;
+  }
   chrome(path);
   const page = document.querySelector('#page') as HTMLElement;
   if (path === '#/map') { page.innerHTML = ''; page.hidden = true; loadMap().then((m) => { if (parse().path === '#/map') m.showMap(q); }); }
@@ -62,6 +77,8 @@ function route() {
     hideMap(); page.hidden = false;
     page.style.animation = 'none'; void page.offsetWidth; page.style.animation = '';
     if (path === '#/cabinet') { page.innerHTML = cabinet(q); cabinetMount(q); }
+    else if (path === '#/shop') { page.innerHTML = shopPage(); shopMount(); }
+    else if (path === '#/help') page.innerHTML = helpPage();
     else if (path === '#/report') page.innerHTML = report();
     else if (path === '#/' || path === '#/about' || path === '') { page.innerHTML = landing(); landingMount(); }
     else page.innerHTML = notFound();
@@ -69,6 +86,7 @@ function route() {
     else window.scrollTo({ top: 0 });
   }
   hydrateIcons();
+  updateShopBadge();
 }
 
 // /?demo=1 — сразу демо-тур (удобно для записи видео)
@@ -78,7 +96,9 @@ document.addEventListener('click', (e) => {
   const b = (e.target as HTMLElement).closest('button');
   if (b?.dataset.l) { setLang(b.dataset.l as Lang); route(); return; }
   if (b?.id === 'theme') { setTheme(app.theme === 'dark' ? 'light' : 'dark'); applyTheme(); chrome(parse().path); hydrateIcons(); return; }
-  if (parse().path === '#/report') { reportEvents(e); if (b?.id === 'copyShare') toast('Ссылка скопирована'); }
-  if (parse().path === '#/cabinet') cabinetEvents(e);
+  const curPath = parse().path;
+  if (curPath === '#/report') { reportEvents(e); if (b?.id === 'copyShare') toast('Ссылка скопирована'); }
+  if (curPath === '#/cabinet') cabinetEvents(e);
+  if (curPath === '#/shop') shopEvents(e);
 });
 route();
