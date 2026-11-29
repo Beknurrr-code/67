@@ -175,7 +175,7 @@ function districtTableHtml(): string {
       </div>
       <a class="btn sm" href="#/map?tab=akimat">${ic('landmark')} ${L('Режим акимата', 'Әкімдік режимі')}</a>
     </div>
-    <table class="tbl">
+    <div class="tbl-scroll"><table class="tbl">
       <thead><tr><th>${L('Массив', 'Аудан')}</th><th>${L('Домов', 'Үй')}</th><th>МВт</th><th>${L('ГВт·ч/год', 'ГВт·сағ')}</th><th>${L('−CO₂, т', '−CO₂, т')}</th></tr></thead>
       <tbody>
         ${rows
@@ -192,7 +192,7 @@ function districtTableHtml(): string {
           })
           .join('')}
       </tbody>
-    </table>
+    </table></div>
     <p class="xs muted" style="margin-top:8px">${L('Отбор: здания 40–300 м² в плане, 50% площади под модули 550 Вт, юг 30°. На самой 3D-карте расчёт работает для любого квартала города по контурам OpenStreetMap.', 'Іріктеу: жоспарда 40–300 м² үйлер, 50% аудан панельдерге.')}</p>
   </div>`;
 }
@@ -214,6 +214,7 @@ export function landing(): string {
       <a class="btn lg" href="#/map?demo=1" id="ctaTour">${ic('play')} ${L(`Обзор карты за ${TOUR_SECONDS} с`, `Картаға шолу, ${TOUR_SECONDS} с`)}</a>
     </div>
     <div class="lp-sublinks">
+      <a class="lp-link" href="#/map?tab=land">${L('Большие участки и ветропарки (га)', 'Үлкен учаскелер мен жел паркі')} →</a>
       <a class="lp-link" href="#/cabinet?role=akimat">${t('ctaAkimat')} →</a>
       <a class="lp-link" href="#/shop">${L('Ведомость СЭС и насосов', 'Жабдықтар тізімі')} →</a>
       <a class="lp-link" href="#/help">${L('Формулы и ручная проверка', 'Формулалар')} →</a>

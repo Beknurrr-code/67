@@ -1,12 +1,12 @@
-// v5 «Ветер»: экран в панели карты + слои на карте (мачта, зоны ветровой тени, частицы). Модель — src/wind/model.ts (упрощённая, НЕ CFD).
-import { SECTORS, TURBINES, aep, hubFactor, power, prevailing, siteCheck, summarize, verdict, weibullPdf, type Obst, type WindSummary } from './model';
+// v5.5 «Ветер»: экран в панели карты + слои на карте (одиночная мачта или группа ветряков, зоны ветровой тени, частицы). Модель — НЕ CFD.
+import { SECTORS, TURBINES, ALL_TURBINES, TERRAIN_META, arrayWakeFactor, findTurbine, aep, terrainHubFactor, power, prevailing, siteCheck, summarize, verdict, weibullPdf, type Obst, type TerrainClass, type WindSummary } from './model';
 import fb from './fallback.json';
-import { fmt, esc } from '../ui';
+import { fmt, esc, ic } from '../ui';
 import { figure } from '../media';
 
 export type LngLat = [number, number];
-export interface WindState { mast: LngLat | null; tid: string; hub: number; sum: WindSummary | null; loading: boolean; key: string }
-export const windState = (): WindState => ({ mast: null, tid: 't3', hub: 18, sum: null, loading: false, key: '' });
+export interface WindState { mast: LngLat | null; tid: string; hub: number; terrain?: 'auto' | TerrainClass; count?: number; sum: WindSummary | null; loading: boolean; key: string }
+export const windState = (): WindState => ({ mast: null, tid: 't3', hub: 18, terrain: 'auto', count: 1, sum: null, loading: false, key: '' });
 
 const FB = (fb as any).data as Record<string, WindSummary>;
 const MON = ['янв', 'фев', 'мар', 'апр', 'май', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
@@ -30,13 +30,68 @@ export async function loadWind(lat: number, lon: number, city: string): Promise<
 export const toM = (o: LngLat, p: LngLat): [number, number] => [(p[0] - o[0]) * 111320 * Math.cos((o[1] * Math.PI) / 180), (p[1] - o[1]) * 110540];
 export const toLL = (o: LngLat, x: number, y: number): LngLat => [o[0] + x / (111320 * Math.cos((o[1] * Math.PI) / 180)), o[1] + y / 110540];
 
-export interface WindCalc { t: (typeof TURBINES)[number]; prev: number; site: ReturnType<typeof siteCheck>; kwh: number; byMonth: number[]; cf: number; tg: number; payback: number; v: ReturnType<typeof verdict>; vHub: number }
+export function resolveTerrain(st: WindState, obs: Obst[]): TerrainClass {
+  if (st.terrain && st.terrain !== 'auto') return st.terrain;
+  const near = obs.filter((o) => Math.hypot(o.x, o.y) <= 150).length;
+  return near === 0 ? 'steppe' : near <= 3 ? 'suburb' : 'urban';
+}
+
+export interface WindCalc {
+  t: (typeof ALL_TURBINES)[number];
+  count: number;
+  terrain: TerrainClass;
+  wakeLossK: number;
+  prev: number;
+  site: ReturnType<typeof siteCheck>;
+  kwh: number;
+  byMonth: number[];
+  cf: number;
+  tg: number;
+  totalPriceTg: number;
+  payback: number;
+  v: ReturnType<typeof verdict>;
+  vHub: number;
+}
 export function windCalc(st: WindState, obs: Obst[], tariff: number): WindCalc | null {
   if (!st.sum || !st.mast) return null;
-  const t = TURBINES.find((x) => x.id === st.tid) || TURBINES[1]; const prev = prevailing(st.sum);
-  const site = siteCheck(0, 0, obs, prev, st.hub); const r = aep(t, st.sum, st.hub, site.siteK);
-  const tg = r.kwh * tariff; const payback = tg > 0 ? t.priceTg / tg : Infinity;
-  return { t, prev, site, kwh: r.kwh, byMonth: r.byMonth, cf: r.cf, tg, payback, v: verdict(r.cf, payback, site.ok), vHub: st.sum.mean10 * hubFactor(st.hub) * site.siteK };
+  const t = findTurbine(st.tid);
+  const count = Math.max(1, Math.min(12, Math.round(st.count ?? 1)));
+  const terrain = resolveTerrain(st, obs);
+  const prev = prevailing(st.sum);
+  const site = siteCheck(0, 0, terrain === 'steppe' ? [] : obs, prev, st.hub);
+  const wakeLossK = arrayWakeFactor(count);
+  const effSite = (terrain === 'steppe' ? 1 : site.siteK) * wakeLossK;
+  const single = aep(t, st.sum, st.hub, effSite, terrain);
+  const kwh = single.kwh * count;
+  const byMonth = single.byMonth.map((m) => m * count);
+  const totalPriceTg = t.priceTg * count * (count >= 3 ? 0.92 : 1);
+  const tg = kwh * tariff;
+  const payback = tg > 0 ? totalPriceTg / tg : Infinity;
+  const siteOk = terrain === 'steppe' ? st.hub >= Math.max(12, t.rotor * 1.1) : site.ok;
+  return {
+    t, count, terrain, wakeLossK, prev, site: { ...site, ok: siteOk },
+    kwh, byMonth, cf: single.cf, tg, totalPriceTg, payback,
+    v: verdict(single.cf, payback, siteOk),
+    vHub: st.sum.mean10 * terrainHubFactor(st.hub, terrain) * (terrain === 'steppe' ? 1 : site.siteK),
+  };
+}
+
+/** Координаты группы мачт при расстановке поперёк преобладающего ветра с шагом 5D */
+export function windGroupMasts(origin: LngLat, count: number, rotorM: number, prevDeg: number): LngLat[] {
+  if (count <= 1) return [origin];
+  const step = Math.max(18, rotorM * 5);
+  const rad = (prevDeg * Math.PI) / 180;
+  const rx = Math.cos(rad), ry = -Math.sin(rad); // поперёк ветра
+  const dx = -Math.sin(rad), dy = -Math.cos(rad); // по ветру (для 2-го ряда)
+  const out: LngLat[] = [];
+  const perRow = Math.min(6, count);
+  for (let i = 0; i < count; i++) {
+    const row = Math.floor(i / perRow);
+    const col = (i % perRow) - (Math.min(perRow, count - row * perRow) - 1) / 2;
+    const stag = row % 2 ? step * 0.5 : 0;
+    out.push(toLL(origin, rx * (col * step + stag) + dx * (row * rotorM * 7), ry * (col * step + stag) + dy * (row * rotorM * 7)));
+  }
+  return out;
 }
 
 // ---------- графики (SVG, без библиотек) ----------
@@ -53,8 +108,8 @@ export function roseSvg(s: WindSummary, size = 170): string {
   return `<svg class="w-rose" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}" role="img" aria-label="Роза ветров">${rings}${petals}${lab('С', c, 7)}${lab('Ю', c, size - 7)}${lab('В', size - 7, c)}${lab('З', 7, c)}</svg>`;
 }
 /** Часы в год по скорости на высоте мачты + Вейбулл + кривая мощности турбины */
-export function distSvg(s: WindSummary, hub: number, siteK: number, tid: string, w = 340, h = 150): string {
-  const f = hubFactor(hub) * siteK; const t = TURBINES.find((x) => x.id === tid) || TURBINES[1];
+export function distSvg(s: WindSummary, hub: number, siteK: number, tid: string, w = 340, h = 150, terrain: TerrainClass = 'urban'): string {
+  const f = terrainHubFactor(hub, terrain) * siteK; const t = findTurbine(tid);
   const bins = new Array(20).fill(0); s.hist.forEach((m) => m.forEach((n, i) => { const v = (i + 0.5) * f; bins[Math.min(19, Math.floor(v))] += n; }));
   const tot = bins.reduce((a, b) => a + b, 0) || 1; const maxB = Math.max(...bins) / tot; const pl = 26, pb = 18, W = w - pl - 6, H = h - pb - 8;
   const x = (v: number) => pl + (v / 20) * W; const y = (p: number) => 8 + H - (p / (maxB * 1.1)) * H;
@@ -76,33 +131,46 @@ export function hybridSvg(sun: number[], wind: number[], use: number, w = 340, h
 export function windView(st: WindState, r: WindCalc | null, solarMonthly: number[] | null, use: number): string {
   if (st.loading || !st.sum) return `<div class="w-load"><div class="w-spin"></div><p class="small muted">Загружаем часовой ветер за 2025 год для этой точки (Open-Meteo, реанализ ERA5)…</p></div>`;
   const s = st.sum;
-  const head = `<div class="w-head"><span class="eyebrow">Ветряк для дома · упрощённая модель</span><p class="xs muted">${s.source === 'open-meteo-live' ? 'Open-Meteo Archive, ERA5, 2025 г., часовые данные для этой точки' : 'Open-Meteo, ERA5, 2025 г. — заранее посчитано для города (нет сети)'} · CC BY 4.0</p></div>`;
-  if (!r) return `${head}<div class="note warn small"><span>Нажмите на карте место во дворе, где могла бы стоять мачта.</span></div>`;
+  const head = `<div class="w-head"><span class="eyebrow">Ветроэнергетика · двор vs степь · не CFD</span><p class="xs muted">${s.source === 'open-meteo-live' ? 'Open-Meteo Archive, ERA5, 2025 г., 8 760 часов для точки' : 'Open-Meteo, ERA5, 2025 г. — кэш города (офлайн)'} · CC BY 4.0</p></div>`;
+  if (!r) return `${head}<div class="note warn small"><span>Нажмите на карте место во дворе или в поле, где могла бы стоять мачта.</span></div>`;
   const sun = solarMonthly ?? new Array(12).fill(0);
+  const homeOpts = TURBINES.map((t) => `<option value="${t.id}" ${t.id === r.t.id ? 'selected' : ''}>${t.name}</option>`).join('');
+  const farmOpts = ALL_TURBINES.filter((t) => t.scale === 'farm').map((t) => `<option value="${t.id}" ${t.id === r.t.id ? 'selected' : ''}>${t.name}</option>`).join('');
   return `${head}
-  <div class="w-verdict ${r.v.tone}"><b>${r.v.tone === 'bad' ? 'Невыгодно' : r.v.tone === 'warn' ? 'Сомнительно' : 'Может окупиться'}</b><p>${esc(r.v.text.replace(/^[^:]+:\s*/, '').replace(/окупаемость ≈(\d{3,}) лет/, 'за срок службы турбины (20–25 лет) не окупится'))}</p></div>
+  <div class="w-verdict ${r.v.tone}"><b>${r.v.tone === 'bad' ? 'Невыгодно' : r.v.tone === 'warn' ? 'Условно / зимний гибрид' : 'Окупается на открытом месте'}</b><p>${esc(r.v.text.replace(/^[^:]+:\s*/, '').replace(/окупаемость ≈(\d{3,}) лет/, 'за срок службы турбины (20–25 лет) не окупится'))}</p></div>
   <div class="kpis w-kpis">
-    <div class="kpi"><small>Выработка</small><b>${fmt(r.kwh)} <i>кВт·ч/год</i></b></div>
-    <div class="kpi"><small>Экономия</small><b>${fmt(r.tg)} <i>₸/год</i></b></div>
-    <div class="kpi"><small>Окупаемость</small><b>${isFinite(r.payback) && r.payback < 99 ? `${fmt(r.payback, 0)} <i>лет</i>` : '—'}</b></div>
-    <div class="kpi"><small>Коэф. использования</small><b>${fmt(r.cf * 100, 1)} <i>%</i></b></div>
+    <div class="kpi"><small>Выработка${r.count > 1 ? ` (${r.count} шт.)` : ''}</small><b>${r.kwh >= 100_000 ? `${fmt(r.kwh / 1000, 1)} <i>МВт·ч</i>` : `${fmt(r.kwh)} <i>кВт·ч</i>`}</b></div>
+    <div class="kpi"><small>Экономия</small><b>${r.tg >= 10_000_000 ? `${fmt(r.tg / 1_000_000, 2)} <i>млн ₸</i>` : `${fmt(r.tg)} <i>₸/год</i>`}</b></div>
+    <div class="kpi"><small>Окупаемость</small><b>${isFinite(r.payback) && r.payback < 99 ? `${fmt(r.payback, 1)} <i>лет</i>` : '—'}</b></div>
+    <div class="kpi"><small>КИУМ</small><b>${fmt(r.cf * 100, 1)} <i>%</i></b></div>
   </div>
   <div class="card w-ctl">
-    <label class="row"><span>Турбина</span><select id="wTurb">${TURBINES.map((t) => `<option value="${t.id}" ${t.id === st.tid ? 'selected' : ''}>${t.name}</option>`).join('')}</select></label>
-    <label class="row"><span>Высота мачты <b id="wHubV">${st.hub} м</b></span></label>
-    <input type="range" id="wHub" min="6" max="30" step="1" value="${st.hub}" aria-label="Высота мачты">
-    <div class="row"><span>Ветер на высоте мачты</span><b>${fmt(r.vHub, 1)} м/с</b></div>
-    <div class="row"><span>Цена под ключ <span class="badge warn">оценка</span></span><b>${fmt(r.t.priceTg)} ₸</b></div>
+    <div class="row"><span>Рельеф площадки</span>
+      <div class="seg sm" id="wTerrSeg">
+        ${(['urban', 'suburb', 'steppe'] as TerrainClass[]).map((tc) => `<button type="button" data-wterr="${tc}" class="${r.terrain === tc ? 'on' : ''}">${TERRAIN_META[tc].short}</button>`).join('')}
+      </div>
+    </div>
+    <label class="row"><span>Турбина</span><select id="wTurb"><optgroup label="Бытовые (частный двор)">${homeOpts}</optgroup><optgroup label="Фермерские и пром. (участок / КХ)">${farmOpts}</optgroup></select></label>
+    <div class="row"><span>Число ветряков (шаг 5D)</span>
+      <div class="seg sm" id="wCntSeg">${[1, 2, 3, 5, 8].map((n) => `<button type="button" data-wcnt="${n}" class="${r.count === n ? 'on' : ''}">${n}</button>`).join('')}</div>
+    </div>
+    <label class="row"><span>Высота мачты <b id="wHubV">${st.hub} м</b></span><span class="xs muted">ветер <b>${fmt(r.vHub, 1)} м/с</b></span></label>
+    <input type="range" id="wHub" min="6" max="60" step="1" value="${st.hub}" aria-label="Высота мачты">
+    ${r.count > 1 ? `<div class="row"><span>Парковый КПД (след соседей)</span><b>${fmt(r.wakeLossK * 100, 1)}%</b></div>` : ''}
+    <div class="row"><span>Бюджет под ключ <span class="badge warn">оценка</span></span><b>${fmt(r.totalPriceTg)} ₸</b></div>
   </div>
-  <div class="card w-site ${r.site.ok ? 'ok' : 'bad'}"><b>Место мачты</b>
-    <p class="small">Самое высокое здание в радиусе 150 м — <b>${fmt(r.site.maxH, 1)} м</b>. Правило: ротор на 9 м выше препятствий → мачта от <b>${fmt(r.site.needHub, 0)} м</b>. ${r.site.ok ? 'Выполнено.' : `Сейчас ${st.hub} м — ниже, ветер порывистый, потери ≈${fmt((1 - r.site.siteK) * 100)}%.`}${r.site.wake > 0.05 ? ` Мачта в ветровой тени соседей при преобладающем ${SECTORS[Math.round(r.prev / 22.5) % 16]} ветре.` : ''}</p>
-    <p class="xs muted">Нажмите на карте, чтобы переставить. Серые клинья — ветровая тень (до 20 высот здания по ветру).</p></div>
-  <div class="card w-two"><div><h4>Роза ветров, 10 м</h4>${roseSvg(s)}<p class="xs muted">Преобладает ${SECTORS[Math.round(r.prev / 22.5) % 16]} (по энергии ветра). Средняя на 10 м — ${fmt(s.mean10, 1)} м/с.</p></div>
-    <div><h4>Скорость на ${st.hub} м</h4>${distSvg(s, st.hub, r.site.siteK, st.tid)}<p class="xs muted">Столбики — часы в год, линия — Вейбулл (k=${fmt(s.k10, 2)}), пунктир — кривая мощности турбины.</p></div></div>
+  <button class="btn roofed-btn" id="goLandFromWind">${ic('compass')} <span><b>Спроектировать большой участок (СЭС + Ветропарк)</b><small>гектары, наземные столы 35° + фермерские ветряки в 3D</small></span></button>
+  <div class="card w-site ${r.site.ok ? 'ok' : 'bad'}"><b>Проверка площадки (${TERRAIN_META[r.terrain].label})</b>
+    <p class="small">${r.terrain === 'steppe'
+      ? `Открытый участок без плотной застройки: ветер не тормозится крышами соседей (на 100 м по ERA5 в среднем <b>${fmt(s.mean100, 1)} м/с</b>). Рекомендуемая мачта для ротора ${r.t.rotor} м — от <b>${Math.ceil(Math.max(12, r.t.rotor * 1.1))} м</b>.`
+      : `Самое высокое здание в радиусе 150 м — <b>${fmt(r.site.maxH, 1)} м</b>. Правило «ротор на 9 м выше препятствий» требует мачту от <b>${fmt(r.site.needHub, 0)} м</b>. ${r.site.ok ? 'Выполнено.' : `Сейчас ${st.hub} м — ниже, потери ≈${fmt((1 - r.site.siteK) * 100)}%.`}${r.site.wake > 0.05 ? ` Мачта в ветровой тени при ${SECTORS[Math.round(r.prev / 22.5) % 16]} ветре.` : ''}`}</p>
+    <p class="xs muted">Кликните по карте, чтобы переставить мачту${r.count > 1 ? ` (ряд из ${r.count} турбин выстроится поперёк ${SECTORS[Math.round(r.prev / 22.5) % 16]} ветра)` : ''}.</p></div>
+  <div class="card w-two"><div><h4>Роза ветров, 10 м</h4>${roseSvg(s)}<p class="xs muted">Преобладает ${SECTORS[Math.round(r.prev / 22.5) % 16]} (по Σv³). На 10 м: ${fmt(s.mean10, 1)} м/с · на 100 м: ${fmt(s.mean100, 1)} м/с.</p></div>
+    <div><h4>Скорость на ${st.hub} м</h4>${distSvg(s, st.hub, r.terrain === 'steppe' ? r.wakeLossK : r.site.siteK * r.wakeLossK, r.t.id, 340, 150, r.terrain)}<p class="xs muted">Столбики — часы в год, линия — Вейбулл (k=${fmt(s.k10, 2)}), пунктир — кривая турбины.</p></div></div>
   <div class="card"><h4>Солнце + ветер по месяцам</h4>${hybridSvg(sun, r.byMonth, use)}
-    <p class="xs muted"><span class="sw" style="background:var(--saffron)"></span>солнце (PVGIS, ваша станция) <span class="sw" style="background:var(--fg)"></span>ветер <span class="sw" style="background:var(--ember)"></span>потребление. За год: солнце ${fmt(sun.reduce((a, b) => a + b, 0))}, ветер ${fmt(r.kwh)} кВт·ч.</p></div>
+    <p class="xs muted"><span class="sw" style="background:var(--saffron)"></span>солнце <span class="sw" style="background:var(--fg)"></span>ветер <span class="sw" style="background:var(--ember)"></span>потребление. За год: солнце ${fmt(sun.reduce((a, b) => a + b, 0))}, ветер ${fmt(r.kwh)} кВт·ч.</p></div>
   ${figure('photo-domestic-turbine-kellner', { ratio: '4/3', cls: 'w-photo', sizes: '380px' })}
-  <p class="xs muted">Это оценка, а не CFD: ветер — реанализ на 10 м над открытой местностью (сетка ≈25 км), пересчёт на высоту мачты по логарифмическому профилю для частной застройки, кривые турбин типовые, тень соседей — правило 20·H. Перед покупкой — замер анемометром на месте 3–6 месяцев.</p>`;
+  <p class="xs muted">Оценка, НЕ CFD: логарифмический профиль шероховатости (${TERRAIN_META[r.terrain].short.toLowerCase()}), предел Бетца × 0,75, правило 20·H для зданий и шаг 5D между мачтами. Перед закупкой ВЭУ обязателен инструментальный ветромониторинг на площадке от 3–6 мес.</p>`;
 }
 
 // ---------- карта: зоны ветровой тени ----------

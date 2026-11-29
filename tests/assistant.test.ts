@@ -46,7 +46,7 @@ describe('инструменты ассистента = формулы calc.ts +
     expect(systemPrompt(ctx())).toMatch(/не придумывай числа/); expect(systemPrompt(ctx({ lang: 'kk' }))).toMatch(/казахском/);
     expect(TOOL_DEFS.map((t) => t.name)).toEqual([
       'recalc_panels', 'compare_heating', 'create_lead_draft', 'get_assumption',
-      'eval_wind', 'calc_battery_25y', 'recommend_catalog', 'ui_action',
+      'eval_wind', 'calc_battery_25y', 'recommend_catalog', 'eval_land_park', 'ui_action',
     ]);
   });
   it('eval_wind, calc_battery_25y, recommend_catalog, ui_action работают детерминированно', () => {
@@ -111,7 +111,7 @@ describe('провайдеры ИИ (мок fetch)', () => {
     await runChat(gemini('TEST-KEY', 'gemini-2.5-flash', f), { messages: [{ role: 'user', text: '12 панелей?' }], ctx: ctx() as any }, (e) => ev.push(e));
     expect(calls).toHaveLength(2);
     expect(calls[0].url).toContain(':streamGenerateContent?alt=sse'); expect(calls[0].url).not.toContain('TEST-KEY'); expect(calls[0].init.headers['x-goog-api-key']).toBe('TEST-KEY');
-    expect(calls[0].body.tools[0].functionDeclarations).toHaveLength(8); expect(calls[0].body.systemInstruction.parts[0].text).toMatch(/не придумывай/);
+    expect(calls[0].body.tools[0].functionDeclarations).toHaveLength(9); expect(calls[0].body.systemInstruction.parts[0].text).toMatch(/не придумывай/);
     expect(calls[1].body.contents.at(-1).parts[0].functionResponse.response.result.kwhYear).toBe(Math.round(solar(12, y0, a).kwhYear));
     expect(ev.find((e) => e.t === 'tool').result.panels).toBe(12);
     expect(ev.filter((e) => e.t === 'delta').map((e) => e.v).join('')).toBe('Станция готова.');

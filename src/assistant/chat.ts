@@ -1,7 +1,7 @@
-// Чат-инженер: панель сбоку карты и на странице отчёта. Стриминг из /api/v1/chat (SSE),
-// без ключа ИИ — локальный расчёт по тем же формулам с честной пометкой «без ИИ».
+// Чат-инженер v5.5: панель сбоку карты и на странице отчёта. Стриминг из /api/v1/chat (SSE),
+// контекстные подсказки под режим (дом / участок / ветер / акимат), голосовой ввод и расчёт больших земель.
 import type { AsstCtx, Lang, LeadDraft } from './tools';
-import { offlineReply, fmtRecalc, fmtHeating, fmtAssumption, fmtWind, fmtBattery25, fmtCatalog, leadText, type ToolEvent } from './offline';
+import { offlineReply, fmtRecalc, fmtHeating, fmtAssumption, fmtWind, fmtBattery25, fmtCatalog, fmtLandPark, leadText, type ToolEvent } from './offline';
 import { writeCart } from '../shop/catalog';
 import { updateShopBadge } from '../pages/shop';
 import { api, errText, ApiError } from '../api';
@@ -12,29 +12,69 @@ export interface AsstOpts {
   getCtx: () => AsstCtx;
   houseId?: () => string | undefined;
   onRecalc?: (panels: number) => void;
-  onAction?: (act: { target: string; panels?: number }) => void;
+  onAction?: (act: { target: string; panels?: number; presetId?: string }) => void;
 }
 
 const T = {
   title: { ru: 'Инженерный помощник', kk: 'Инженер-көмекші' },
-  ph: { ru: 'Например: хватит ли 6 панелей, выгоден ли ветряк, какой инвертор взять…', kk: 'Мысалы: 6 панель жете ме, жел генераторы тиімді ме…' },
+  ph: { ru: 'Спросите про крышу, участок в га, ветропарк, уголь/газ или АКБ…', kk: 'Шатыр, гектар учаске, жел паркі немесе АКБ туралы сұраңыз…' },
   rules: { ru: 'формулы (без LLM)', kk: 'формулалар (ЖИ-сіз)' },
   hello: {
-    ru: 'Назовите задачу по дому — посчитаю по спутниковым таблицам PVGIS, часовому ветру ERA5 и тарифам РЭК 2026 года. Могу сравнить уголь с газом и насосом, прикинуть резерв LiFePO₄ на случай обрыва линии или собрать ведомость оборудования.',
-    kk: 'Үй бойынша сұрағыңызды жазыңыз — PVGIS, ERA5 жел дерегі және 2026 жылғы тарифтер бойынша нақты есептеп беремін.',
-  },
-  chips: {
-    ru: ['Сколько даст оптимум?', 'А ветряк во дворе окупится?', 'Резерв АКБ и расчёт на 25 лет', 'Подбери комплект в бюджет', 'Уголь, газ или тепловой насос?', 'Черновик заявки бригаде'],
-    kk: ['Оңтайлы нұсқа қанша береді?', 'Жел генераторы тиімді ме?', 'АКБ және 25 жылдық есеп', 'Жиынтық таңдау', 'Көмір, газ әлде сорғы?', 'Өтінім жобасы'],
+    ru: 'Назовите задачу — посчитаю по спутнику PVGIS, 8 760 часам ветра ERA5 и тарифам РЭК 2026 г. Считаю как частные крыши и замену угля, так и большие участки в гектарах (наземные столы СЭС 35° + фермерские ветряки 10–100 кВт).',
+    kk: 'Сұрағыңызды жазыңыз — PVGIS, ERA5 жел дерегі және 2026 жылғы тарифтер бойынша жеке үйді де, үлкен гектар учаскелерді де (КЭС + жел паркі) нақты есептеп беремін.',
   },
 } as const;
+
+function chipsForCtx(ctx: AsstCtx, lang: Lang): string[] {
+  const tab = ctx.activeTab || 'home';
+  if (lang === 'kk') {
+    if (tab === 'land') return ['2,4 га ферма: КЭС + 3 жел генераторы', 'Қойма 0,75 га 200 кВт дейін', '10 га дала электр паркі', 'Қыста жел қанша жабады?'];
+    if (tab === 'wind') return ['Аулада жел тиімді ме?', 'Ашық далада 3 × 20 кВт жел паркі', 'Мачта 30 м vs 18 м', '2,4 га учаске есебі'];
+    return ['Оңтайлы нұсқа қанша береді?', '2,4 га фермаға КЭС + жел паркі', 'Аулада жел генераторы тиімді ме?', 'АКБ және 25 жылдық LCOE', 'Көмір, газ әлде сорғы?', 'Жиынтық таңдау'];
+  }
+  if (tab === 'land') {
+    return [
+      'Рассчитай ферму 2,4 га: СЭС + 3 ветряка по 20 кВт',
+      'Промбаза 0,75 га под лимит 200 кВт без КТП',
+      'Степной энергопарк 10 га с турбинами 100 кВт',
+      'Сколько энергии даст гибрид зимой?',
+    ];
+  }
+  if (tab === 'wind') {
+    return [
+      'Почему ветряк во дворе невыгоден, а в степи работает?',
+      'Оцени 3 ветряка по 20 кВт на мачте 30 м в степи',
+      'Спроектируй участок 2,4 га (СЭС + ветропарк)',
+      'Резерв LiFePO₄ на случай обрыва линии',
+    ];
+  }
+  if (tab === 'akimat') {
+    return [
+      'Откуда 31,19 ₸/кВт·ч и доля угля?',
+      'Спроектируй пригородный агропарк 2,4 га',
+      'Уголь, газ или тепловой насос для дома?',
+      'Сколько даст оптимум для дома?',
+    ];
+  }
+  return [
+    'Сколько даст оптимум на крыше?',
+    'Ферма 2,4 га: наземная СЭС + ветропарк',
+    'А ветряк во дворе или в степи окупится?',
+    'Резерв АКБ и расчёт на 25 лет',
+    'Уголь, газ или тепловой насос?',
+    'Подбери комплект в ведомость СЭС',
+  ];
+}
 
 let msgs: Msg[] = [];
 let lang: Lang = 'ru';
 let aiName: string | null | undefined;
 let busy = false;
+let listening = false;
 let opts: AsstOpts;
 let host: HTMLElement | null = null;
+
+const speechCtor = (): any => (typeof window !== 'undefined' ? (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition : null);
 
 async function detectAi(): Promise<string | null> {
   if (aiName !== undefined) return aiName ?? null;
@@ -60,17 +100,24 @@ export const assistantOpen = () => !!host && !host.hidden;
 
 function renderHead() {
   const h = host?.querySelector('#asstHead'); if (!h) return;
-  const badge = aiName ? `<span class="badge ok" title="Языковая модель вызывает расчётные функции на сервере">${ic('zap')} ${esc(aiName)}</span>` : `<span class="badge warn" title="Ключ языковой модели не задан — отвечают детерминированные правила по тем же формулам">${ic('list-checks')} ${T.rules[lang]}</span>`;
+  const badge = aiName ? `<span class="badge ok" title="Языковая модель вызывает 9 расчётных функций на сервере">${ic('zap')} ${esc(aiName)}</span>` : `<span class="badge warn" title="Отвечают детерминированные инженерные формулы">${ic('list-checks')} ${T.rules[lang]}</span>`;
   h.innerHTML = `<b>${ic('message-circle')} ${T.title[lang]}</b>${badge}<span style="flex:1"></span>
+    ${msgs.length > 1 ? `<button class="btn ghost icon" id="asstClear" title="Очистить диалог" aria-label="Очистить диалог">${ic('rotate-ccw')}</button>` : ''}
     <div class="seg sm"><button data-alang="ru" class="${lang === 'ru' ? 'on' : ''}">RU</button><button data-alang="kk" class="${lang === 'kk' ? 'on' : ''}">KZ</button></div>
     <button class="btn ghost icon" id="asstClose" aria-label="Закрыть">${ic('x')}</button>`;
   hydrateIcons();
 }
 function render() {
   if (!host) return;
+  const chips = chipsForCtx(opts.getCtx(), lang);
+  const hasVoice = !!speechCtor();
   host.innerHTML = `<header id="asstHead"></header><div class="asst-log" id="asstLog" aria-live="polite">${msgs.map(msgHtml).join('')}</div>
-    <div class="asst-chips">${T.chips[lang].map((c) => `<button class="chip" data-ask="${esc(c)}">${esc(c)}</button>`).join('')}</div>
-    <form class="asst-in" id="asstForm"><input id="asstIn" autocomplete="off" maxlength="500" placeholder="${T.ph[lang]}" aria-label="${T.ph[lang]}"><button class="btn pri icon" id="asstSend" aria-label="Отправить" ${busy ? 'disabled' : ''}>${ic('arrow-up')}</button></form>`;
+    <div class="asst-chips">${chips.map((c) => `<button class="chip" data-ask="${esc(c)}">${esc(c)}</button>`).join('')}</div>
+    <form class="asst-in" id="asstForm">
+      <input id="asstIn" autocomplete="off" maxlength="500" placeholder="${T.ph[lang]}" aria-label="${T.ph[lang]}">
+      ${hasVoice ? `<button type="button" class="btn ghost icon ${listening ? 'on' : ''}" id="asstMic" title="Голосовой ввод" aria-label="Голосовой ввод">${ic('mic')}</button>` : ''}
+      <button class="btn pri icon" id="asstSend" aria-label="Отправить" ${busy ? 'disabled' : ''}>${ic('arrow-up')}</button>
+    </form>`;
   renderHead(); hydrateIcons(); scrollLog();
 }
 const scrollLog = () => { const l = host?.querySelector('#asstLog'); if (l) l.scrollTop = l.scrollHeight; };
@@ -81,7 +128,7 @@ function dispatchUiAction(r: any) {
   if (!r?.ok || !r.target) return;
   if (r.target === 'shop') { location.hash = '#/shop'; return; }
   if (r.target === 'help') { location.hash = '#/help'; return; }
-  opts.onAction?.({ target: r.target, panels: r.panels });
+  opts.onAction?.({ target: r.target, panels: r.panels, presetId: r.presetId });
 }
 
 function toolHtml(t: ToolEvent, i: number, mi: number): string {
@@ -94,8 +141,15 @@ function toolHtml(t: ToolEvent, i: number, mi: number): string {
   if (t.name === 'eval_wind') return `<div class="asst-card"><div class="k4">
       <div><span>мачта</span><b>${r.hubM} м</b></div><div><span>кВт·ч/год</span><b>${n0(r.kwhYear)}</b></div>
       <div><span>₸/год</span><b>${n0(r.savingsTgYear)}</b></div><div><span>КИУМ</span><b>${String(r.capacityFactorPct).replace('.', ',')}%</b></div></div>
-      <div class="xs muted">${esc(r.turbine)} · ветер ${String(r.windAtHubMs).replace('.', ',')} м/с · <span class="badge warn">оценка, не CFD</span></div>
-      ${opts.onAction ? `<button class="btn sm" data-uact="wind">${ic('wind')} Показать расчёт ветряка</button>` : ''}</div>`;
+      <div class="xs muted">${r.count > 1 ? `${r.count} × ` : ''}${esc(r.turbine)} · ветер ${String(r.windAtHubMs).replace('.', ',')} м/с · <span class="badge warn">оценка, не CFD</span></div>
+      ${opts.onAction ? `<button class="btn sm" data-uact="wind">${ic('wind')} Открыть расчёт ветра</button>` : ''}</div>`;
+  if (t.name === 'eval_land_park') return `<div class="asst-card"><div class="k4">
+      <div><span>мощность</span><b>${r.totalKw >= 1000 ? `${(r.totalKw / 1000).toFixed(2).replace('.', ',')} МВт` : `${String(r.totalKw).replace('.', ',')} кВт`}</b></div>
+      <div><span>выработка</span><b>${r.totalKwhYear >= 100000 ? `${(r.totalKwhYear / 1000).toFixed(0)} МВт·ч` : n0(r.totalKwhYear)}</b></div>
+      <div><span>зимой</span><b>${r.winterCoveragePct}%</b></div>
+      <div><span>окупаемость</span><b>${r.paybackYears ? `${String(r.paybackYears).replace('.', ',')} л.` : '—'}</b></div></div>
+      <div class="xs muted">${esc(r.areaLabel)}: СЭС ${String(r.solarKwp).replace('.', ',')} кВт + ${r.turbCount} × ${esc(r.windTurbine)} · LCOE ${String(r.lcoe25yTgPerKwh).replace('.', ',')} ₸/кВт·ч <span class="badge warn">оценка</span></div>
+      ${opts.onAction ? `<button class="btn sm pri" data-uact="land" data-preset="${esc(r.presetToOpen || 'agro-farm')}">${ic('compass')} Показать 3D-энергопарк на карте</button>` : ''}</div>`;
   if (t.name === 'calc_battery_25y') return `<div class="asst-card"><div class="k4">
       <div><span>LCOE 25л</span><b>${String(r.lcoe25yTgPerKwh).replace('.', ',')} ₸</b></div><div><span>поток 25л</span><b>+${n0(r.netProfit25yFlatTg)}</b></div>
       <div><span>АКБ</span><b>${r.batteryKwh} кВт·ч</b></div><div><span>резерв</span><b>${String(r.backupHoursAt600W).replace('.', ',')} ч</b></div></div>
@@ -183,6 +237,7 @@ async function readStream(r: Response, out: Msg) {
         t.name === 'recalc_panels' ? fmtRecalc(t.result, lang)
         : t.name === 'compare_heating' ? fmtHeating(t.result, lang)
         : t.name === 'eval_wind' ? fmtWind(t.result, lang)
+        : t.name === 'eval_land_park' ? fmtLandPark(t.result, lang)
         : t.name === 'calc_battery_25y' ? fmtBattery25(t.result, lang)
         : t.name === 'recommend_catalog' ? fmtCatalog(t.result, lang)
         : t.name === 'get_assumption' ? fmtAssumption(t.result, lang)
@@ -193,13 +248,33 @@ async function readStream(r: Response, out: Msg) {
   }
 }
 
+function toggleVoice() {
+  const Ctor = speechCtor(); if (!Ctor || listening) return;
+  try {
+    const rec = new Ctor();
+    rec.lang = lang === 'kk' ? 'kk-KZ' : 'ru-RU';
+    rec.interimResults = false;
+    listening = true; render();
+    rec.onresult = (ev: any) => {
+      const tr = ev?.results?.[0]?.[0]?.transcript;
+      listening = false; render();
+      if (tr) void send(String(tr));
+    };
+    rec.onerror = () => { listening = false; render(); };
+    rec.onend = () => { if (listening) { listening = false; render(); } };
+    rec.start();
+  } catch { listening = false; render(); }
+}
+
 function onClick(e: Event) {
   const el = (e.target as HTMLElement).closest('button,a') as HTMLElement | null; if (!el) return;
   if (el.id === 'asstClose') return closeAssistant();
+  if (el.id === 'asstClear') { msgs = [{ role: 'assistant', text: T.hello[lang] }]; return render(); }
+  if (el.id === 'asstMic') return toggleVoice();
   if (el.dataset.alang) { lang = el.dataset.alang as Lang; return render(); }
   if (el.dataset.ask) return void send(el.dataset.ask);
   if (el.dataset.apply) { opts.onRecalc?.(Number(el.dataset.apply)); toast(lang === 'kk' ? 'Картада жаңартылды' : 'Применено на карте'); return; }
-  if (el.dataset.uact) { opts.onAction?.({ target: el.dataset.uact }); return; }
+  if (el.dataset.uact) { opts.onAction?.({ target: el.dataset.uact, presetId: el.dataset.preset }); return; }
   if (el.dataset.putcart) {
     const ids = el.dataset.putcart.split(',').filter(Boolean);
     writeCart(ids.map((id) => ({ id, qty: 1 })));
@@ -227,4 +302,4 @@ async function onSubmit(e: Event) {
   }
 }
 /** Для тестов. */
-export const __resetAssistant = () => { msgs = []; aiName = undefined; busy = false; };
+export const __resetAssistant = () => { msgs = []; aiName = undefined; busy = false; listening = false; };

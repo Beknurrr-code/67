@@ -1,6 +1,6 @@
 {
   "name": "kun-shatyr",
-  "version": "5.4.0",
+  "version": "5.5.0",
   "description": "Күн-шатыр — солнечная крыша и чистый дом (Órleu Hack 2026, кейс 1)",
   "scripts": {
     "dev": "vite",
@@ -41,7 +41,7 @@
     "bcryptjs": "^3.0.3",
     "hono": "^4.13.22",
     "lucide": "^1.81.0",
-    "maplibre-gl": "^5.24.1",
+    "maplibre-gl": "^6.20.0",
     "polyclip-ts": "^0.16.8",
     "postgres": "^4.1.1",
     "suncalc": "^2.1.4",

@@ -1,12 +1,12 @@
-// v5.3: 3D-модель бытовой ветротурбины на карте MapLibre в реальном масштабе (высота мачты 6..30 м, диаметр ротора 2,5..6,4 м).
-// Поворачивается навстречу преобладающему ветру и вращает 3 лопасти пропорционально скорости ветра на высоте мачты.
+// v5.5: 3D-модель одиночной турбины и мульти-турбинного ветропарка на карте MapLibre в реальном масштабе (мачта 6..60 м, ротор 2,5..21,5 м).
+// Каждая турбина разворачивается навстречу преобладающему ветру и вращает 3 лопасти со сдвигом фазы (как в реальном ветропарке).
 import maplibregl, { type CustomLayerInterface, type Map as MLMap } from 'maplibre-gl';
 import type { LngLat } from '../layout';
 
 export interface Turbine3DInput {
   mast: LngLat;
-  hubM: number; // высота мачты, м (6..30)
-  rotorM: number; // диаметр ротора, м (2.5..6.4)
+  hubM: number; // высота мачты, м (6..60)
+  rotorM: number; // диаметр ротора, м (2.5..21.5)
   windFromDeg: number; // откуда дует ветер, град (0 = С, 90 = В)
   windSpeedMs: number; // скорость на высоте мачты, м/с
   siteOk: boolean;
@@ -36,11 +36,11 @@ export function buildTurbineParts(inp: Turbine3DInput): { tower: number[]; rotor
   const bladeCol = hex(inp.dark ? '#f8fafc' : '#fffdf8');
 
   const segs = 12;
-  const rBot = Math.max(0.28, inp.hubM * 0.022);
+  const rBot = Math.max(0.28, inp.hubM * 0.024);
   const rTop = Math.max(0.14, rBot * 0.52);
 
   // Бетонная подушка фундамента
-  const rPad = rBot * 2.4;
+  const rPad = rBot * 2.5;
   for (let i = 0; i < segs; i++) {
     const a0 = (i / segs) * Math.PI * 2, a1 = ((i + 1) / segs) * Math.PI * 2;
     const p0 = [Math.cos(a0) * rPad, Math.sin(a0) * rPad, 0.35], p1 = [Math.cos(a1) * rPad, Math.sin(a1) * rPad, 0.35];
@@ -60,15 +60,14 @@ export function buildTurbineParts(inp: Turbine3DInput): { tower: number[]; rotor
 
   // Направление НА ветер в ENU (x = восток, y = север)
   const rad = (inp.windFromDeg * Math.PI) / 180;
-  const fx = Math.sin(rad), fy = Math.cos(rad); // вектор туда, откуда дует ветер (нос гондолы)
-  const rx = fy, ry = -fx; // вектор вправо от гондолы
+  const fx = Math.sin(rad), fy = Math.cos(rad);
+  const rx = fy, ry = -fx;
 
-  // Гондола (параллелепипед на вершине мачты)
+  // Гондола на вершине мачты
   const gLen = Math.max(1.1, inp.rotorM * 0.28), gWid = Math.max(0.42, inp.rotorM * 0.11), gH = gWid;
   const gp = (f: number, r: number, z: number) => [fx * f + rx * r, fy * f + ry * r, inp.hubM + z];
   const f0 = -gLen * 0.55, f1 = gLen * 0.45;
   const ncTop = shade(0, 0, 1, nacCol), ncSide = shade(rx, ry, 0.2, nacCol), ncFront = shade(fx, fy, 0.2, hubCol);
-  // Верх/бока/нос гондолы
   pushTri(tower, gp(f0, -gWid, gH), gp(f1, -gWid, gH), gp(f1, gWid, gH), ncTop);
   pushTri(tower, gp(f0, -gWid, gH), gp(f1, gWid, gH), gp(f0, gWid, gH), ncTop);
   pushTri(tower, gp(f0, gWid, -gH * 0.4), gp(f1, gWid, -gH * 0.4), gp(f1, gWid, gH), ncSide);
@@ -78,7 +77,7 @@ export function buildTurbineParts(inp: Turbine3DInput): { tower: number[]; rotor
   pushTri(tower, gp(f1, -gWid, -gH * 0.4), gp(f1, gWid, -gH * 0.4), gp(f1, gWid, gH), ncFront);
   pushTri(tower, gp(f1, -gWid, -gH * 0.4), gp(f1, gWid, gH), gp(f1, -gWid, gH), ncFront);
 
-  // Ротор в локальных координатах плоскости вращения (u — по rx/ry, v — по z, w — вперёд по fx/fy)
+  // Ротор в локальных координатах плоскости вращения
   const R = inp.rotorM / 2;
   const chordRoot = Math.max(0.18, R * 0.14);
   const chordTip = Math.max(0.06, R * 0.045);
@@ -95,11 +94,9 @@ export function buildTurbineParts(inp: Turbine3DInput): { tower: number[]; rotor
     pushTri(rotor, pRootL, pMidR, pMidL, bcFront);
     pushTri(rotor, pMidL, pMidR, pTipR, bcFront);
     pushTri(rotor, pMidL, pTipR, pTipL, bcFront);
-    // Обратная грань лопасти
     pushTri(rotor, pRootL, pMidR, pRootR, bcBack);
     pushTri(rotor, pMidL, pTipR, pMidR, bcBack);
   }
-  // Конус-ступица в центре ротора
   const noseR = Math.max(0.22, gWid * 0.85);
   for (let i = 0; i < 8; i++) {
     const a0 = (i / 8) * Math.PI * 2, a1 = ((i + 1) / 8) * Math.PI * 2;
@@ -117,33 +114,65 @@ export function buildTurbineParts(inp: Turbine3DInput): { tower: number[]; rotor
 const VS = `uniform mat4 u_m; attribute vec3 a_p; attribute vec3 a_c; varying vec3 v_c; void main(){ v_c = a_c; gl_Position = u_m * vec4(a_p, 1.0); }`;
 const FS = `precision mediump float; varying vec3 v_c; void main(){ gl_FragColor = vec4(v_c, 1.0); }`;
 
-export function turbineMeshLayer(map: MLMap): CustomLayerInterface & { set: (inp: Turbine3DInput | null) => void } {
+interface TurbInst {
+  origin: maplibregl.MercatorCoordinate;
+  scale: number;
+  towerData: Float32Array;
+  nTower: number;
+  rotorLocal: number[];
+  hubOff: [number, number, number];
+  axis: [number, number];
+  speed: number;
+  phase: number;
+}
+
+export function turbineMeshLayer(map: MLMap): CustomLayerInterface & {
+  set: (inp: Turbine3DInput | null) => void;
+  setMany: (inps: Turbine3DInput[]) => void;
+  count: () => number;
+} {
   let gl: WebGLRenderingContext | null = null;
   let prog: WebGLProgram | null = null;
   let towerBuf: WebGLBuffer | null = null;
   let rotorBuf: WebGLBuffer | null = null;
-  let nTower = 0;
-  let rotorLocal: number[] = [];
-  let hubOff: [number, number, number] = [0, 0, 0];
-  let axis: [number, number] = [0, 1];
-  let origin: maplibregl.MercatorCoordinate | null = null;
-  let scale = 1;
-  let speed = 0;
-  let pendingTower: number[] | null = null;
+  let insts: TurbInst[] = [];
   const reduce = () => typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  const uploadTower = () => {
-    if (!gl || !pendingTower) return;
-    gl.bindBuffer(gl.ARRAY_BUFFER, towerBuf);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(pendingTower), gl.STATIC_DRAW);
-    nTower = pendingTower.length / 6;
-    pendingTower = null;
+  const setMany = (inps: Turbine3DInput[]) => {
+    insts = inps.map((inp, idx) => {
+      const parts = buildTurbineParts(inp);
+      const elev = (map as any).queryTerrainElevation ? (map.queryTerrainElevation(inp.mast as any) ?? 0) : 0;
+      const origin = maplibregl.MercatorCoordinate.fromLngLat(inp.mast as any, elev);
+      const scale = origin.meterInMercatorCoordinateUnits();
+      const outT = new Float32Array(parts.tower.length);
+      for (let i = 0; i < parts.tower.length; i += 6) {
+        outT[i] = parts.tower[i] * scale;
+        outT[i + 1] = -parts.tower[i + 1] * scale;
+        outT[i + 2] = parts.tower[i + 2] * scale;
+        outT[i + 3] = parts.tower[i + 3];
+        outT[i + 4] = parts.tower[i + 4];
+        outT[i + 5] = parts.tower[i + 5];
+      }
+      return {
+        origin,
+        scale,
+        towerData: outT,
+        nTower: outT.length / 6,
+        rotorLocal: parts.rotor,
+        hubOff: parts.hubOffset,
+        axis: parts.axisDir,
+        speed: inp.windSpeedMs,
+        phase: idx * 0.92,
+      };
+    });
+    map.triggerRepaint();
   };
 
   return {
     id: 'turbine-mesh',
     type: 'custom',
     renderingMode: '3d',
+    count: () => insts.length,
     onAdd(_m, g) {
       gl = g as WebGLRenderingContext;
       const sh = (t: number, s: string) => { const x = gl!.createShader(t)!; gl!.shaderSource(x, s); gl!.compileShader(x); return x; };
@@ -153,42 +182,17 @@ export function turbineMeshLayer(map: MLMap): CustomLayerInterface & { set: (inp
       gl.linkProgram(prog);
       towerBuf = gl.createBuffer();
       rotorBuf = gl.createBuffer();
-      uploadTower();
     },
     set(inp) {
-      if (!inp) {
-        nTower = 0;
-        rotorLocal = [];
-        pendingTower = null;
-        map.triggerRepaint();
-        return;
-      }
-      const parts = buildTurbineParts(inp);
-      const elev = (map as any).queryTerrainElevation ? (map.queryTerrainElevation(inp.mast as any) ?? 0) : 0;
-      origin = maplibregl.MercatorCoordinate.fromLngLat(inp.mast as any, elev);
-      scale = origin.meterInMercatorCoordinateUnits();
-      const outT: number[] = [];
-      for (let i = 0; i < parts.tower.length; i += 6) {
-        outT.push(parts.tower[i] * scale, -parts.tower[i + 1] * scale, parts.tower[i + 2] * scale, parts.tower[i + 3], parts.tower[i + 4], parts.tower[i + 5]);
-      }
-      pendingTower = outT;
-      rotorLocal = parts.rotor;
-      hubOff = parts.hubOffset;
-      axis = parts.axisDir;
-      speed = inp.windSpeedMs;
-      if (gl) uploadTower();
-      map.triggerRepaint();
+      setMany(inp ? [inp] : []);
     },
+    setMany,
     render(g, args: any) {
-      if (!nTower || !prog || !origin) return;
+      if (!insts.length || !prog || !towerBuf || !rotorBuf) return;
       const gl2 = g as WebGLRenderingContext;
       const M: number[] = Array.from((args.defaultProjectionData?.mainMatrix ?? args.modelViewProjectionMatrix ?? args) as ArrayLike<number>);
-      const ox = origin.x, oy = origin.y, oz = origin.z;
-      const T = M.slice();
-      for (let r = 0; r < 4; r++) T[12 + r] = M[r] * ox + M[4 + r] * oy + M[8 + r] * oz + M[12 + r];
-
       gl2.useProgram(prog);
-      gl2.uniformMatrix4fv(gl2.getUniformLocation(prog, 'u_m'), false, new Float32Array(T));
+      const uM = gl2.getUniformLocation(prog, 'u_m');
       const ap = gl2.getAttribLocation(prog, 'a_p'), ac = gl2.getAttribLocation(prog, 'a_c');
       gl2.enableVertexAttribArray(ap);
       gl2.enableVertexAttribArray(ac);
@@ -197,40 +201,49 @@ export function turbineMeshLayer(map: MLMap): CustomLayerInterface & { set: (inp
       gl2.disable(gl2.CULL_FACE);
       gl2.disable(gl2.BLEND);
 
-      // 1) Башня и гондола
-      gl2.bindBuffer(gl2.ARRAY_BUFFER, towerBuf);
-      gl2.vertexAttribPointer(ap, 3, gl2.FLOAT, false, 24, 0);
-      gl2.vertexAttribPointer(ac, 3, gl2.FLOAT, false, 24, 12);
-      gl2.drawArrays(gl2.TRIANGLES, 0, nTower);
+      let anySpin = false;
+      const nowSec = performance.now() / 1000;
+      for (const it of insts) {
+        const ox = it.origin.x, oy = it.origin.y, oz = it.origin.z;
+        const T = M.slice();
+        for (let r = 0; r < 4; r++) T[12 + r] = M[r] * ox + M[4 + r] * oy + M[8 + r] * oz + M[12 + r];
+        gl2.uniformMatrix4fv(uM, false, new Float32Array(T));
 
-      // 2) Вращающийся ротор
-      if (rotorLocal.length) {
-        const omega = speed >= 2.2 && !reduce() ? Math.min(7, 0.55 * speed) : 0;
-        const ang = omega > 0 ? ((performance.now() / 1000) * omega) % (Math.PI * 2) : 0.4;
-        const ca = Math.cos(ang), sa = Math.sin(ang);
-        const [fx, fy] = axis;
-        const rx = fy, ry = -fx;
-        const dyn = new Float32Array(rotorLocal.length);
-        for (let i = 0; i < rotorLocal.length; i += 6) {
-          const u0 = rotorLocal[i], v0 = rotorLocal[i + 1], w0 = rotorLocal[i + 2];
-          const u = u0 * ca - v0 * sa, v = u0 * sa + v0 * ca;
-          const ex = hubOff[0] + rx * u + fx * w0;
-          const ey = hubOff[1] + ry * u + fy * w0;
-          const ez = hubOff[2] + v;
-          dyn[i] = ex * scale;
-          dyn[i + 1] = -ey * scale;
-          dyn[i + 2] = ez * scale;
-          dyn[i + 3] = rotorLocal[i + 3];
-          dyn[i + 4] = rotorLocal[i + 4];
-          dyn[i + 5] = rotorLocal[i + 5];
-        }
-        gl2.bindBuffer(gl2.ARRAY_BUFFER, rotorBuf);
-        gl2.bufferData(gl2.ARRAY_BUFFER, dyn, gl2.DYNAMIC_DRAW);
+        gl2.bindBuffer(gl2.ARRAY_BUFFER, towerBuf);
+        gl2.bufferData(gl2.ARRAY_BUFFER, it.towerData, gl2.DYNAMIC_DRAW);
         gl2.vertexAttribPointer(ap, 3, gl2.FLOAT, false, 24, 0);
         gl2.vertexAttribPointer(ac, 3, gl2.FLOAT, false, 24, 12);
-        gl2.drawArrays(gl2.TRIANGLES, 0, dyn.length / 6);
-        if (omega > 0) map.triggerRepaint();
+        gl2.drawArrays(gl2.TRIANGLES, 0, it.nTower);
+
+        if (it.rotorLocal.length) {
+          const omega = it.speed >= 2.2 && !reduce() ? Math.min(7, 0.55 * it.speed) : 0;
+          if (omega > 0) anySpin = true;
+          const ang = omega > 0 ? (nowSec * omega + it.phase) % (Math.PI * 2) : 0.4 + it.phase;
+          const ca = Math.cos(ang), sa = Math.sin(ang);
+          const [fx, fy] = it.axis;
+          const rx = fy, ry = -fx;
+          const dyn = new Float32Array(it.rotorLocal.length);
+          for (let i = 0; i < it.rotorLocal.length; i += 6) {
+            const u0 = it.rotorLocal[i], v0 = it.rotorLocal[i + 1], w0 = it.rotorLocal[i + 2];
+            const u = u0 * ca - v0 * sa, v = u0 * sa + v0 * ca;
+            const ex = it.hubOff[0] + rx * u + fx * w0;
+            const ey = it.hubOff[1] + ry * u + fy * w0;
+            const ez = it.hubOff[2] + v;
+            dyn[i] = ex * it.scale;
+            dyn[i + 1] = -ey * it.scale;
+            dyn[i + 2] = ez * it.scale;
+            dyn[i + 3] = it.rotorLocal[i + 3];
+            dyn[i + 4] = it.rotorLocal[i + 4];
+            dyn[i + 5] = it.rotorLocal[i + 5];
+          }
+          gl2.bindBuffer(gl2.ARRAY_BUFFER, rotorBuf);
+          gl2.bufferData(gl2.ARRAY_BUFFER, dyn, gl2.DYNAMIC_DRAW);
+          gl2.vertexAttribPointer(ap, 3, gl2.FLOAT, false, 24, 0);
+          gl2.vertexAttribPointer(ac, 3, gl2.FLOAT, false, 24, 12);
+          gl2.drawArrays(gl2.TRIANGLES, 0, dyn.length / 6);
+        }
       }
+      if (anySpin) map.triggerRepaint();
     },
   };
 }

@@ -98,7 +98,9 @@ export const chatSchema = z.object({
   messages: z.array(z.object({ role: z.enum(['user', 'assistant']), text: z.string().max(2000) })).min(1).max(20),
   ctx: z.object({
     city: z.string().max(30), cityName: z.string().max(60), lang: z.enum(['ru', 'kk']),
-    house: z.object({ title: z.string().max(160), roofM2: Num.min(0).max(1e5), maxPanels: z.number().int().min(0).max(5000), panels: z.number().int().min(0).max(5000), flat: z.boolean(), hasCoal: z.boolean(), lat: Num, lon: Num, yieldSource: z.string().max(80) }).nullable(),
+    activeTab: z.string().max(30).optional(),
+    house: z.object({ title: z.string().max(160), roofM2: Num.min(0).max(1e7), maxPanels: z.number().int().min(0).max(100000), panels: z.number().int().min(0).max(100000), flat: z.boolean(), hasCoal: z.boolean(), lat: Num, lon: Num, yieldSource: z.string().max(80) }).nullable(),
+    land: z.object({ areaM2: Num.min(0).max(1e7), regime: z.enum(['net200', 'industrial']), turbId: z.string().max(20), turbCount: z.number().int().min(0).max(20), hubM: Num.min(6).max(80), monthlyLoadKwh: Num.min(0).max(1e7) }).nullable().optional(),
     y: z.object({ E_y: Num.min(0).max(3000), E_m: z.array(Num.min(0).max(400)).length(12) }),
     a: z.record(z.string().max(40), Num),
     gas: z.object({ price: Num.min(0).max(1000), src: z.string().max(400), url: z.string().max(400).optional(), estimate: z.boolean() }),

@@ -14,10 +14,37 @@ export function detect(text: string): { intent: string; args: any } {
   const num = s.match(/(\d{1,4})\s*(панел|панель|модул|шт)/);
   const why = /откуда|источник|почему так|на чем основ|дереккөз|қайдан|неге/.test(s);
   if (/заявк|монтажник|оформ|установщик|позвон|өтінім|орнатушы|шебер/.test(s)) return { intent: 'lead', args: {} };
+  if (/гектар|(\d+(?:[.,]\d+)?)\s*га([^а-я]|$)|соток|сотк|участок|участк|земл|поле|ферм|теплиц|кх([^а-я]|$)|ветропарк|энергопарк|промбаз|склад|алқап|жер/.test(s)) {
+    const ha = s.match(/(\d+(?:[.,]\d+)?)\s*(га|гектар)/);
+    const sot = s.match(/(\d+(?:[.,]\d+)?)\s*(соток|сотк|сот)/);
+    const areaHa = ha ? Number(ha[1].replace(',', '.')) : sot ? Number(sot[1].replace(',', '.')) / 100 : undefined;
+    const kw = s.match(/\b(100|50|20|10|5)\s*квт/);
+    const cnt = s.match(/(\d{1,2})\s*(ветряк|турбин|вэу)/);
+    const net = /200\s*квт|нетто|склад|мсб/.test(s) ? 'net200' : undefined;
+    return {
+      intent: 'land',
+      args: {
+        ...(areaHa ? { areaHa } : {}),
+        ...(kw ? { turbKw: Number(kw[1]) } : {}),
+        ...(cnt ? { turbCount: Number(cnt[1]) } : {}),
+        ...(net ? { regime: net } : {}),
+      },
+    };
+  }
   if (/ветряк|ветер|ветроген|турбин|мачт|жел/.test(s)) {
-    const kw = s.match(/\b([135])\s*квт/);
+    const kw = s.match(/\b(100|50|20|10|5|3|1)\s*квт/);
     const hm = s.match(/(\d{1,2})\s*м([^а-я]|$)/);
-    return { intent: 'wind', args: { ...(kw ? { ratedKw: Number(kw[1]) } : {}), ...(hm ? { hubM: Number(hm[1]) } : {}) } };
+    const cnt = s.match(/(\d{1,2})\s*(шт|ветряк|турбин)/);
+    const terr = /степ|поле|открыт|загород/.test(s) ? 'steppe' : /окраин/.test(s) ? 'suburb' : undefined;
+    return {
+      intent: 'wind',
+      args: {
+        ...(kw ? { ratedKw: Number(kw[1]) } : {}),
+        ...(hm ? { hubM: Number(hm[1]) } : {}),
+        ...(cnt ? { count: Number(cnt[1]) } : {}),
+        ...(terr ? { terrain: terr } : {}),
+      },
+    };
   }
   if (/аккум|батаре|акб|lifepo|резерв|блэкаут|25\s*лет|lcoe|себестоим/.test(s)) {
     const cap = s.match(/(\d{1,2})\s*квт/);
@@ -28,6 +55,7 @@ export function detect(text: string): { intent: string; args: any } {
   }
   if (/открой|включи|переключи|покажи экран/.test(s)) {
     if (/редактор|моя крыша/.test(s)) return { intent: 'action', args: { target: 'editor' } };
+    if (/участок|поле|ферм|земл/.test(s)) return { intent: 'action', args: { target: 'land' } };
     if (/акимат/.test(s)) return { intent: 'action', args: { target: 'akimat' } };
     if (/справк|формул|методик/.test(s)) return { intent: 'action', args: { target: 'help' } };
     if (/скатн/.test(s)) return { intent: 'action', args: { target: 'roof_pitched' } };
@@ -70,9 +98,10 @@ export function fmtAssumption(r: any, lang: Lang): string {
   return `${r.label}: ${String(r.value).replace('.', ',')} ${r.unit}${r.estimate ? L(lang, ' (оценка)', ' (бағалау)') : ''}. ${L(lang, 'Источник', 'Дереккөз')}: ${r.source}`;
 }
 export function fmtWind(r: any, lang: Lang): string {
+  const cnt = r.count && r.count > 1 ? `${r.count} × ` : '';
   return L(lang,
-    `Турбина ${r.turbine} на мачте ${r.hubM} м (${r.city}): средний ветер на высоте мачты ≈ ${String(r.windAtHubMs).replace('.', ',')} м/с (${r.prevailingDir}), выработка ≈ ${n0(r.kwhYear)} кВт·ч/год (≈${n0(r.savingsTgYear)} ₸/год), цена под ключ ≈ ${n0(r.priceTgEstimate)} ₸ (оценка). ${r.verdictText} (${r.disclaimer})`,
-    `Турбина ${r.turbine}, діңгек ${r.hubM} м (${r.city}): өндіріс ≈ ${n0(r.kwhYear)} кВт·сағ/жыл (≈${n0(r.savingsTgYear)} ₸/жыл), бағасы ≈ ${n0(r.priceTgEstimate)} ₸ (бағалау). Бұл CFD емес, алдын ала бағалау.`);
+    `Турбина ${cnt}${r.turbine} на мачте ${r.hubM} м (${r.city}, ${r.terrain === 'steppe' ? 'степь/поле' : r.terrain === 'suburb' ? 'окраина' : 'застройка'}): средний ветер на высоте мачты ≈ ${String(r.windAtHubMs).replace('.', ',')} м/с (${r.prevailingDir}), выработка ≈ ${n0(r.kwhYear)} кВт·ч/год (≈${n0(r.savingsTgYear)} ₸/год), цена под ключ ≈ ${n0(r.priceTgEstimate)} ₸ (оценка). ${r.verdictText} (${r.disclaimer})`,
+    `Турбина ${cnt}${r.turbine}, діңгек ${r.hubM} м (${r.city}): өндіріс ≈ ${n0(r.kwhYear)} кВт·сағ/жыл (≈${n0(r.savingsTgYear)} ₸/жыл), бағасы ≈ ${n0(r.priceTgEstimate)} ₸ (бағалау). Бұл CFD емес, алдын ала бағалау.`);
 }
 export function fmtBattery25(r: any, lang: Lang): string {
   return L(lang,
@@ -85,6 +114,12 @@ export function fmtCatalog(r: any, lang: Lang): string {
     `Подобрал комплект из нашего каталога: «${r.kit.title}» (${n0(r.kit.priceTg)} ₸)${ex}. Итого ориентир ≈ ${n0(r.totalBundleTgEstimate)} ₸ (оценка). ${r.fitNote}.`,
     `Каталогтан таңдалған жиынтық: «${r.kit.title}» (${n0(r.kit.priceTg)} ₸)${ex}. Жиыны ≈ ${n0(r.totalBundleTgEstimate)} ₸ (бағалау).`);
 }
+export function fmtLandPark(r: any, lang: Lang): string {
+  const pb = r.paybackYears ? `${String(r.paybackYears).replace('.', ',')} лет` : '—';
+  return L(lang,
+    `Участок ${r.areaLabel} (${r.city}): наземная СЭС ${String(r.solarKwp).replace('.', ',')} кВт (${r.tablesUsed} столов, ${n0(r.panels)} модулей) + ВЭС ${r.turbCount} × ${r.windTurbine} (мачта ${r.hubM} м) = суммарно ${String(r.totalKw).replace('.', ',')} кВт. Годовая выработка ≈ ${n0(r.totalKwhYear)} кВт·ч (покрытие зимой ${r.winterCoveragePct}%, за год ${r.annualCoveragePct}%), экономия ≈ ${n0(r.savingsTgYear)} ₸/год, CAPEX ≈ ${n0(r.totalCapexTgEstimate)} ₸ (оценка), окупаемость ≈ ${pb}, LCOE ≈ ${String(r.lcoe25yTgPerKwh).replace('.', ',')} ₸/кВт·ч против тарифа ${String(r.tariffAppliedTg).replace('.', ',')} ₸, минус ${String(r.co2TonsYear).replace('.', ',')} т CO₂/год. (${r.disclaimer})`,
+    `Учаске ${r.areaLabel} (${r.city}): жерүсті КЭС ${String(r.solarKwp).replace('.', ',')} кВт + ЖЭС ${String(r.windKw).replace('.', ',')} кВт = барлығы ${String(r.totalKw).replace('.', ',')} кВт. Жылдық өндіріс ≈ ${n0(r.totalKwhYear)} кВт·сағ, қысқы жабылу ${r.winterCoveragePct}%, өтелу ≈ ${pb}, LCOE ≈ ${String(r.lcoe25yTgPerKwh).replace('.', ',')} ₸/кВт·сағ (бағалау, CFD емес).`);
+}
 const noHouse = (lang: Lang) => L(lang, 'Сначала выберите дом: нажмите на крышу на карте или «Показать пример дома».', 'Алдымен үйді таңдаңыз: картадағы шатырды басыңыз немесе «Үй мысалын көрсету».');
 export const leadText = (lang: Lang) => L(lang, 'Подготовил черновик заявки — проверьте, впишите контакты и отметьте согласие. Пока вы не нажмёте «Отправить», ничего не уйдёт.', 'Өтінім жобасы дайын — тексеріп, байланыс деректерін жазып, келісімді белгілеңіз. «Жіберу» баспайынша, ештеңе жіберілмейді.');
 
@@ -94,13 +129,14 @@ export function offlineReply(text: string, ctx: AsstCtx): Reply {
   if (intent === 'panels') { const t = call('recalc_panels', args); return { text: fmtRecalc(t.result, lang), tools: t.result.error ? [] : [t] }; }
   if (intent === 'heating') { const t = call('compare_heating', args); return { text: fmtHeating(t.result, lang), tools: [t] }; }
   if (intent === 'wind') { const t = call('eval_wind', args); return { text: fmtWind(t.result, lang), tools: [t] }; }
+  if (intent === 'land') { const t = call('eval_land_park', args); return { text: fmtLandPark(t.result, lang), tools: [t] }; }
   if (intent === 'battery25') { const t = call('calc_battery_25y', args); return { text: fmtBattery25(t.result, lang), tools: [t] }; }
   if (intent === 'catalog') { const t = call('recommend_catalog', args); return { text: fmtCatalog(t.result, lang), tools: [t] }; }
   if (intent === 'action') { const t = call('ui_action', args); return { text: L(lang, 'Переключил экран по вашему запросу.', 'Экран ауыстырылды.'), tools: [t] }; }
   if (intent === 'lead') { const t = call('create_lead_draft', {}); return t.result.error ? { text: noHouse(lang), tools: [] } : { text: leadText(lang), tools: [t] }; }
   if (intent === 'assumption') { const t = call('get_assumption', args); return { text: fmtAssumption(t.result, lang), tools: [t] }; }
   if (intent === 'netmeter') return { text: L(lang, `${NET_METERING_FACT.text}. Источник: ${NET_METERING_FACT.url}. Цена выкупа излишков в расчёте = средний тариф (оценка).`, `Жеке тұлғаларға панельге субсидия жоқ; нетто-тұтынушы 200 кВт-қа дейін орнатып, артық электрді желіге сата алады. Дереккөз: ${NET_METERING_FACT.url}. Есепте артығын сатып алу бағасы = орташа тариф (бағалау).`), tools: [] };
-  if (intent === 'winter') return { text: L(lang, 'Зимой выработка в разы ниже — это уже учтено: PVGIS считает по месяцам (график «по месяцам» на вкладке дома). Со скатных панелей снег обычно сходит сам, на плоских крышах иногда нужно чистить.', 'Қыста өндіріс әлдеқайда аз — бұл есепке алынған: PVGIS ай сайын есептейді (үй қойындысындағы «айлар бойынша» график). Еңісті панельдерден қар әдетте өзі түседі, жалпақ шатырда кейде тазалау керек.'), tools: [] };
-  if (intent === 'pvgis') return { text: L(lang, 'PVGIS — бесплатный сервис Еврокомиссии (JRC): спутниковые данные о солнце для вашей точки, потери системы 14%. Выработку берём оттуда, а не придумываем; если сервис недоступен — заранее посчитанная таблица PVGIS.', 'PVGIS — Еуропалық комиссияның (JRC) тегін сервисі: сіздің нүктеңіз үшін күн туралы спутниктік деректер, жүйе шығыны 14%. Өндірісті сол жерден аламыз; сервис қолжетімсіз болса — алдын ала есептелген PVGIS кестесі.'), tools: [] };
-  return { text: L(lang, 'Я работаю без ИИ (по правилам) и умею: пересчитать станцию («20 панелей», «оптимум»), оценить ветряк («а ветряк?»), посчитать АКБ и выгоду за 25 лет, подобрать комплект из каталога, сравнить уголь, газ и насос, показать источники и подготовить заявку.', 'Мен ЖИ-сіз (ережелер бойынша) жұмыс істеймін: станцияны, жел генераторын, АКБ мен 25 жылдық пайданы есептеймін, каталогтан жиынтық таңдаймын және монтажшыға өтінім дайындаймын.'), tools: [] };
+  if (intent === 'winter') return { text: L(lang, 'Зимой солнечная выработка в Астане в 3,7 раза ниже майской — это учтено по месяцам PVGIS. Для больших загородных участков зимой выручает связка наземной СЭС 35° и степных ветряков.', 'Қыста өндіріс әлдеқайда аз — бұл PVGIS айлық деректерінде есепке алынған. Ашық учаскелерде қысқы жүктемені күн + жел гибриді жабады.'), tools: [] };
+  if (intent === 'pvgis') return { text: L(lang, 'PVGIS — бесплатный сервис Еврокомиссии (JRC): спутниковые данные о солнце для вашей точки, потери системы 14%. Выработку берём оттуда, а не придумываем; если сервис недоступен — заранее посчитанная таблица PVGIS.', 'PVGIS — Еуропалық комиссияның (JRC) тегін сервисі: сіздің нүктеңіз үшін күн туралы спутниктік деректер, жүйе шығыны 14%.'), tools: [] };
+  return { text: L(lang, 'Работаю без ИИ (по инженерным формулам): могу пересчитать крышу («20 панелей», «оптимум»), оценить ветряк во дворе или степи, спроектировать большой участок («ферма 2,4 га с ветряками»), посчитать АКБ и LCOE за 25 лет, подобрать ведомость оборудования и сравнить уголь, газ и тепловой насос.', 'Мен ЖИ-сіз (инженерлік формулалар бойынша) есептеймін: үй шатыры, жел генераторы, үлкен жер учаскесі (гектар + жел паркі), LiFePO₄ резерві, жабдық тізімі және жылыту салыстыруы.'), tools: [] };
 }

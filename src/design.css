@@ -391,3 +391,76 @@ details.fold>summary{font-weight:600}
 .ak-dists{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:10px}
 
 .shop-head .note{display:block;line-height:1.45}
+
+
+/* =====================================================================
+   v5.5 Finals Edition: режим больших участков, свайп-шторка для смартфона,
+   прицел обводки пальцем, переключатель масштаба и QR-окно для жюри
+   ===================================================================== */
+.mode-seg{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;padding:6px 8px 2px}
+.mode-seg button{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:34px;border-radius:8px;border:1px solid var(--line-2);background:var(--bg2);color:var(--fg);font:650 12.5px var(--font);cursor:pointer;transition:background .15s,border-color .15s}
+.mode-seg button .ic{width:15px;height:15px;flex:none}
+.mode-seg button.on{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+[data-theme=dark] .mode-seg button.on{background:var(--saffron);color:var(--ink);border-color:var(--saffron)}
+
+.land-presets{display:grid;gap:8px}
+.land-p{padding:12px}
+.land-top-bar{display:flex;gap:6px;flex-wrap:wrap;margin:2px 0 4px}
+.land-top-bar .chip{cursor:pointer;background:var(--bg2);font:600 11.5px var(--font);padding:5px 10px}
+.land-top-bar .chip.on{background:var(--ink);color:var(--paper)!important;border-color:var(--ink)}
+[data-theme=dark] .land-top-bar .chip.on{background:var(--saffron);color:var(--ink)!important;border-color:var(--saffron)}
+
+#drawCrosshair{position:absolute;inset:0;pointer-events:none;z-index:4;display:grid;place-items:center}
+#drawCrosshair[hidden]{display:none!important}
+#drawCrosshair span{width:28px;height:28px;border:2px solid var(--saffron);border-radius:50%;box-shadow:0 0 0 3px rgb(27 42 74/.25);position:relative}
+#drawCrosshair span::before,#drawCrosshair span::after{content:'';position:absolute;background:var(--saffron)}
+#drawCrosshair span::before{left:50%;top:-6px;bottom:-6px;width:2px;transform:translateX(-50%)}
+#drawCrosshair span::after{top:50%;left:-6px;right:-6px;height:2px;transform:translateY(-50%)}
+
+.qr-backdrop{position:fixed;inset:0;z-index:80;background:rgb(15 23 42/.58);backdrop-filter:blur(4px);display:grid;place-items:center;padding:16px}
+.qr-backdrop[hidden]{display:none!important}
+.qr-dialog{width:min(340px,100%);display:grid;gap:12px;padding:18px}
+.qr-box{display:grid;place-items:center;padding:12px;background:#fff;border-radius:8px;border:1px solid var(--line-2)}
+.tbl-scroll{width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
+
+#asstMic.on{background:var(--ember);color:#fff;border-color:var(--ember)}
+.sheet .grab small{display:none}
+
+/* Мобильная адаптация 360..900px: 3 уровня шторки, чистый экран карты без наложений */
+@media (max-width:900px){
+  .mapwrap{height:calc(100dvh - 56px - 56px - env(safe-area-inset-bottom,0px))}
+  .bottomnav{padding-bottom:env(safe-area-inset-bottom,0px);height:calc(56px + env(safe-area-inset-bottom,0px))}
+  .sheet{transition:height .26s cubic-bezier(.22,1,.36,1);will-change:height}
+  .sheet .grab{width:auto!important;height:auto!important;background:transparent!important;margin:0!important;border-radius:0!important;display:flex;align-items:center;justify-content:center;gap:8px;padding:9px 12px 4px;cursor:grab;touch-action:none}
+  .sheet .grab span{width:38px;height:4.5px;border-radius:99px;background:var(--line-2);flex:none}
+  .sheet .grab small{display:inline;font:600 10px var(--font);text-transform:uppercase;letter-spacing:.08em;color:var(--mu)}
+  .mapwrap[data-sheet="peek"] .sheet{height:98px}
+  .mapwrap[data-sheet="half"] .sheet{height:48%}
+  .mapwrap[data-sheet="full"] .sheet{height:86%}
+  .mapwrap[data-sheet="peek"] .sunbar{bottom:108px}
+  .mapwrap[data-sheet="peek"] .m-tools{bottom:164px}
+  .mapwrap[data-sheet="full"] .sunbar,.mapwrap[data-sheet="full"] .m-ctrls,.mapwrap[data-sheet="full"] .crumbs{opacity:0;pointer-events:none}
+  .m-top{left:8px;right:8px;top:8px;gap:5px}
+  .searchbox{height:42px;padding:0 6px 0 10px;gap:4px}
+  .searchbox input{min-width:0;flex:1;font-size:13.5px}
+  .searchbox select{max-width:106px;padding:0 6px;font-size:12.5px;flex:none}
+  .crumbs{font-size:11px;padding:4px 8px;max-width:calc(100% - 188px);overflow:hidden;white-space:nowrap}
+  .m-ctrls{top:56px;right:8px;left:auto}
+  #drawGrp{display:flex;flex-wrap:wrap;gap:5px;padding:6px}
+  #drawGrp .btn{height:36px;padding:0 10px;font-size:12.5px}
+  .asst,body > .asst{height:82dvh;z-index:40}
+}
+@media (max-width:480px){
+  .lp-hero{padding:26px 0 28px}
+  .lp-h1{font-size:27px;line-height:1.12}
+  .ctas{display:grid;grid-template-columns:1fr;gap:8px}
+  .ctas .btn{width:100%;justify-content:center}
+  .hb-vis-foot{flex-direction:column;align-items:flex-start;gap:8px}
+  .kpis.big{grid-template-columns:1fr 1fr;gap:8px}
+  .kpis.big .kpi{padding:10px}
+  .kpis.big .kpi b{font-size:19px}
+  .eco-chips{gap:5px}
+  .eco-chip b{font-size:13px}
+  .shop-search{min-width:0;width:100%}
+  .nav .right .seg button{padding:4px 7px;font-size:11px}
+}

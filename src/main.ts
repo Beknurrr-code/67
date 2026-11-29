@@ -10,6 +10,7 @@ import { cabinet, cabinetEvents, cabinetMount } from './pages/cabinet';
 import { shopPage, shopEvents, shopMount, updateShopBadge } from './pages/shop';
 import { helpPage } from './pages/help';
 import { report, reportEvents, notFound } from './pages/report';
+import { qrSvg } from './qr';
 import type { Lang } from './i18n';
 
 // карта (MapLibre ≈1 МБ) грузится лениво — лендинг открывается быстрее
@@ -25,10 +26,12 @@ document.querySelector('#app')!.innerHTML = `
   <nav class="links" id="links"></nav>
   <div class="right">
     <div class="seg" id="lang"><button data-l="ru">RU</button><button data-l="kk">KZ</button></div>
+    <button class="btn icon ghost" id="qrNavBtn" title="QR-код для открытия с телефона" aria-label="QR-код">${ic('qr-code')}</button>
     <button class="btn icon ghost" id="theme" aria-label="Тема"></button>
     <a class="btn pri" href="#/map" id="navCta">${ic('map-pin')} <span>${''}</span></a>
   </div>
 </header>
+<div class="qr-backdrop" id="qrModal" hidden></div>
 <div class="kkwarn" id="kkwarn" hidden></div>
 <div id="page"></div>
 <div class="mapwrap" id="mapwrap" hidden></div>
@@ -92,8 +95,29 @@ function route() {
 // /?demo=1 — сразу демо-тур (удобно для записи видео)
 if (new URLSearchParams(location.search).get('demo') === '1' && !location.hash.includes('demo=1')) location.hash = '#/map?demo=1';
 window.addEventListener('hashchange', route);
+function openQrModal() {
+  const m = document.querySelector('#qrModal') as HTMLElement;
+  const url = location.href;
+  m.innerHTML = `<div class="card qr-dialog" role="dialog" aria-label="QR-код текущей страницы">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px">
+      <div><span class="eyebrow">67hack · Күн-шатыр v5.5</span><h3 style="margin-top:4px">Открыть на телефоне</h3></div>
+      <button class="btn ghost icon" id="qrCloseBtn" aria-label="Закрыть">${ic('x')}</button>
+    </div>
+    <div class="qr-box">${qrSvg(url, 208)}</div>
+    <p class="xs muted" style="text-align:center;word-break:break-all">${url}</p>
+    <button class="btn pri block" id="qrCopyBtn">${ic('copy')} Скопировать ссылку</button>
+  </div>`;
+  m.hidden = false;
+  hydrateIcons();
+}
+
 document.addEventListener('click', (e) => {
-  const b = (e.target as HTMLElement).closest('button');
+  const tgt = e.target as HTMLElement;
+  if (tgt.id === 'qrModal') { tgt.hidden = true; return; }
+  const b = tgt.closest('button');
+  if (b?.id === 'qrNavBtn') { openQrModal(); return; }
+  if (b?.id === 'qrCloseBtn') { (document.querySelector('#qrModal') as HTMLElement).hidden = true; return; }
+  if (b?.id === 'qrCopyBtn') { navigator.clipboard?.writeText(location.href).then(() => toast('Ссылка скопирована')).catch(() => toast('Скопируйте адрес из строки браузера')); return; }
   if (b?.dataset.l) { setLang(b.dataset.l as Lang); route(); return; }
   if (b?.id === 'theme') { setTheme(app.theme === 'dark' ? 'light' : 'dark'); applyTheme(); chrome(parse().path); hydrateIcons(); return; }
   const curPath = parse().path;
@@ -102,3 +126,7 @@ document.addEventListener('click', (e) => {
   if (curPath === '#/shop') shopEvents(e);
 });
 route();
+
+if ('serviceWorker' in navigator && (import.meta as any).env?.PROD) {
+  window.addEventListener('load', () => { navigator.serviceWorker.register('/sw.js').catch(() => {}); });
+}
